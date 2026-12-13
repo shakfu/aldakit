@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import struct
+from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 
+from .smf import _write_variable_length
 from .types import (
     MidiControlChange,
     MidiNote,
@@ -113,7 +115,13 @@ def read_midi_file(path: Path | str) -> MidiSequence:
     if time_division & 0x8000:
         raise MidiParseError("SMPTE time division not supported")
 
+    if format_type == 2:
+        # Format 2 tracks are independent sequences, not parts of one score.
+        raise MidiParseError("MIDI format 2 (independent sequences) not supported")
+
     ticks_per_beat = time_division
+    if ticks_per_beat == 0:
+        raise MidiParseError("Invalid time division: 0 ticks per beat")
 
     # Parse tracks
     offset = 8 + header_length
@@ -195,7 +203,9 @@ def _parse_track_events(track_data: bytes) -> list[tuple[int, bytes]]:
             offset += consumed
             meta_data = track_data[offset : offset + length]
             offset += length
-            event_data = bytes([0xFF, meta_type]) + bytes([length]) + meta_data
+            event_data = (
+                bytes([0xFF, meta_type]) + _write_variable_length(length) + meta_data
+            )
 
         elif status_byte == 0xF0 or status_byte == 0xF7:
             # SysEx event
@@ -203,7 +213,9 @@ def _parse_track_events(track_data: bytes) -> list[tuple[int, bytes]]:
             offset += consumed
             sysex_data = track_data[offset : offset + length]
             offset += length
-            event_data = bytes([status_byte]) + bytes([length]) + sysex_data
+            event_data = (
+                bytes([status_byte]) + _write_variable_length(length) + sysex_data
+            )
 
         elif 0x80 <= status_byte <= 0xEF:
             # Channel message
@@ -215,6 +227,8 @@ def _parse_track_events(track_data: bytes) -> list[tuple[int, bytes]]:
                     break
                 data1 = track_data[offset]
                 data2 = track_data[offset + 1]
+                if (data1 | data2) & 0x80:
+                    raise MidiParseError(f"Data byte over 127 at track offset {offset}")
                 offset += 2
                 event_data = bytes([status_byte, data1, data2])
 
@@ -223,6 +237,8 @@ def _parse_track_events(track_data: bytes) -> list[tuple[int, bytes]]:
                 if offset >= len(track_data):
                     break
                 data1 = track_data[offset]
+                if data1 & 0x80:
+                    raise MidiParseError(f"Data byte over 127 at track offset {offset}")
                 offset += 1
                 event_data = bytes([status_byte, data1])
 
@@ -241,11 +257,16 @@ def _parse_track_events(track_data: bytes) -> list[tuple[int, bytes]]:
 
 def _build_tempo_map(
     tracks_data: list[list[tuple[int, bytes]]], ticks_per_beat: int
-) -> list[tuple[int, int]]:
+) -> list[tuple[int, int, float]]:
     """Build a tempo map from all tracks.
 
     Returns:
-        List of (tick, tempo_us) tuples sorted by tick.
+        (tick, tempo_us, seconds at tick) tuples sorted by tick, starting at
+        tick 0. The seconds are cumulative, so converting a tick is a binary
+        search rather than a walk over every earlier tempo change.
+
+    Raises:
+        MidiParseError: If a tempo is 0 microseconds per beat.
     """
     tempo_events: list[tuple[int, int]] = []
 
@@ -254,54 +275,43 @@ def _build_tempo_map(
             if len(event_data) >= 6 and event_data[0] == 0xFF and event_data[1] == 0x51:
                 # Set tempo meta event
                 tempo_us = (event_data[3] << 16) | (event_data[4] << 8) | event_data[5]
+                if tempo_us == 0:
+                    raise MidiParseError(f"Invalid tempo at tick {tick}: 0 us per beat")
                 tempo_events.append((tick, tempo_us))
 
-    # Sort by tick
     tempo_events.sort(key=lambda x: x[0])
+    if not tempo_events or tempo_events[0][0] > 0:
+        tempo_events.insert(0, (0, 500000))  # Default 120 BPM
 
-    # If no tempo events, use default (120 BPM)
-    if not tempo_events:
-        tempo_events = [(0, 500000)]
-
-    return tempo_events
+    tempo_map: list[tuple[int, int, float]] = []
+    seconds = 0.0
+    last_tick, last_tempo_us = 0, 500000
+    for tick, tempo_us in tempo_events:
+        seconds += _ticks_to_seconds(tick - last_tick, ticks_per_beat, last_tempo_us)
+        tempo_map.append((tick, tempo_us, seconds))
+        last_tick, last_tempo_us = tick, tempo_us
+    return tempo_map
 
 
 def _tick_to_seconds_with_tempo_map(
-    tick: int, tempo_map: list[tuple[int, int]], ticks_per_beat: int
+    tick: int, tempo_map: list[tuple[int, int, float]], ticks_per_beat: int
 ) -> float:
-    """Convert a tick to seconds using a tempo map."""
-    if not tempo_map:
-        return _ticks_to_seconds(tick, ticks_per_beat, 500000)
-
-    seconds = 0.0
-    last_tick = 0
-    last_tempo_us = 500000  # Default 120 BPM
-
-    for tempo_tick, tempo_us in tempo_map:
-        if tempo_tick >= tick:
-            break
-
-        # Add time from last_tick to tempo_tick at last_tempo_us
-        delta_ticks = tempo_tick - last_tick
-        seconds += _ticks_to_seconds(delta_ticks, ticks_per_beat, last_tempo_us)
-        last_tick = tempo_tick
-        last_tempo_us = tempo_us
-
-    # Add remaining time
-    delta_ticks = tick - last_tick
-    seconds += _ticks_to_seconds(delta_ticks, ticks_per_beat, last_tempo_us)
-
-    return seconds
+    """Convert a tick to seconds using a map from _build_tempo_map."""
+    # The last change strictly before tick, as the linear walk chose; a change
+    # at tick itself contributes nothing yet.
+    index = max(0, bisect_left(tempo_map, tick, key=lambda t: t[0]) - 1)
+    tempo_tick, tempo_us, seconds = tempo_map[index]
+    return seconds + _ticks_to_seconds(tick - tempo_tick, ticks_per_beat, tempo_us)
 
 
 def _process_track_events(
     events: list[tuple[int, bytes]],
-    tempo_map: list[tuple[int, int]],
+    tempo_map: list[tuple[int, int, float]],
     ticks_per_beat: int,
     sequence: MidiSequence,
 ) -> None:
     """Process track events and add them to the sequence."""
-    pending_notes: dict[tuple[int, int], _PendingNote] = {}  # (channel, pitch) -> note
+    pending_notes: dict[tuple[int, int], list[_PendingNote]] = {}
 
     for tick, event_data in events:
         if not event_data:
@@ -326,61 +336,39 @@ def _process_track_events(
             channel = status_byte & 0x0F
             msg_type = status_byte & 0xF0
 
-            if msg_type == 0x90 and len(event_data) >= 3:
-                # Note on
-                pitch = event_data[1]
-                velocity = event_data[2]
-
-                if velocity == 0:
-                    # Note on with velocity 0 = note off
-                    key = (channel, pitch)
-                    if key in pending_notes:
-                        pending = pending_notes.pop(key)
-                        start_seconds = _tick_to_seconds_with_tempo_map(
-                            pending.start_tick, tempo_map, ticks_per_beat
-                        )
-                        end_seconds = _tick_to_seconds_with_tempo_map(
-                            tick, tempo_map, ticks_per_beat
-                        )
-                        duration = end_seconds - start_seconds
-                        sequence.notes.append(
-                            MidiNote(
-                                pitch=pending.pitch,
-                                velocity=pending.velocity,
-                                start_time=start_seconds,
-                                duration=max(0.001, duration),
-                                channel=pending.channel,
-                            )
-                        )
-                else:
-                    # Start a new note
-                    key = (channel, pitch)
-                    pending_notes[key] = _PendingNote(
-                        pitch=pitch,
-                        velocity=velocity,
+            is_on = msg_type == 0x90 and len(event_data) >= 3 and event_data[2] > 0
+            is_off = len(event_data) >= 3 and (
+                msg_type == 0x80 or (msg_type == 0x90 and event_data[2] == 0)
+            )
+            if is_on:
+                # A re-struck pitch queues behind the sounding one, and note
+                # offs close them first in, first out. This reads back the
+                # overlaps aldakit and Alda write (on, on, off, off).
+                pending_notes.setdefault((channel, event_data[1]), []).append(
+                    _PendingNote(
+                        pitch=event_data[1],
+                        velocity=event_data[2],
                         start_tick=tick,
                         channel=channel,
                     )
+                )
 
-            elif msg_type == 0x80 and len(event_data) >= 3:
-                # Note off
-                pitch = event_data[1]
-                key = (channel, pitch)
-                if key in pending_notes:
-                    pending = pending_notes.pop(key)
+            elif is_off:
+                queue = pending_notes.get((channel, event_data[1]))
+                if queue:
+                    pending = queue.pop(0)
                     start_seconds = _tick_to_seconds_with_tempo_map(
                         pending.start_tick, tempo_map, ticks_per_beat
                     )
                     end_seconds = _tick_to_seconds_with_tempo_map(
                         tick, tempo_map, ticks_per_beat
                     )
-                    duration = end_seconds - start_seconds
                     sequence.notes.append(
                         MidiNote(
                             pitch=pending.pitch,
                             velocity=pending.velocity,
                             start_time=start_seconds,
-                            duration=max(0.001, duration),
+                            duration=max(0.001, end_seconds - start_seconds),
                             channel=pending.channel,
                         )
                     )

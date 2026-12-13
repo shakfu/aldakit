@@ -13,17 +13,17 @@ from asyncio import Task, sleep
 from collections import deque
 from typing import TYPE_CHECKING, Any, Generator
 
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.enums import EditingMode
-from prompt_toolkit.filters.app import vi_navigation_mode
-from prompt_toolkit.keys import Keys
-from prompt_toolkit.utils import Event
+from aldakit.ext.prompt_toolkit.application.current import get_app
+from aldakit.ext.prompt_toolkit.enums import EditingMode
+from aldakit.ext.prompt_toolkit.filters.app import vi_navigation_mode
+from aldakit.ext.prompt_toolkit.keys import Keys
+from aldakit.ext.prompt_toolkit.utils import Event
 
 from .key_bindings import Binding, KeyBindingsBase
 
 if TYPE_CHECKING:
-    from prompt_toolkit.application import Application
-    from prompt_toolkit.buffer import Buffer
+    from aldakit.ext.prompt_toolkit.application import Application
+    from aldakit.ext.prompt_toolkit.buffer import Buffer
 
 
 __all__ = [
@@ -317,7 +317,7 @@ class KeyProcessor:
             event.app.current_buffer.save_to_undo_stack()
 
         # Call handler.
-        from prompt_toolkit.buffer import EditReadOnlyBuffer
+        from aldakit.ext.prompt_toolkit.buffer import EditReadOnlyBuffer
 
         try:
             handler.call(event)

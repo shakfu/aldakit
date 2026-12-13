@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from prompt_toolkit.data_structures import Point
-from prompt_toolkit.filters import FilterOrBool, to_filter
-from prompt_toolkit.key_binding import KeyBindingsBase
-from prompt_toolkit.mouse_events import MouseEvent
+from aldakit.ext.prompt_toolkit.data_structures import Point
+from aldakit.ext.prompt_toolkit.filters import FilterOrBool, to_filter
+from aldakit.ext.prompt_toolkit.key_binding import KeyBindingsBase
+from aldakit.ext.prompt_toolkit.mouse_events import MouseEvent
 
 from .containers import Container, ScrollOffsets
 from .dimension import (AnyDimension, Dimension, sum_layout_dimensions,
@@ -165,7 +165,7 @@ class ScrollablePane(Container):
         temp_screen.draw_all_floats()
 
         # If anything in the virtual screen is focused, move vertical scroll to
-        from prompt_toolkit.application import get_app
+        from aldakit.ext.prompt_toolkit.application import get_app
 
         focused_window = get_app().layout.current_window
 

@@ -1,9 +1,10 @@
 """MIDI generator that converts an Alda AST to MIDI events."""
 
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 
 from ..ast_nodes import (
+    ASTNode,
     ASTVisitor,
     AtMarkerNode,
     BarlineNode,
@@ -113,6 +114,12 @@ def _percent_to_midi(percent: float) -> int:
     return min(MIDI_MAX_CONTROL_VALUE, max(0, scaled))
 
 
+# Most AST nodes a score may expand to. A repeat or nested variables can
+# multiply a short source past what generation finishes in reasonable time;
+# one note costs about three nodes, and 3,000,000 nodes take seconds.
+MAX_EXPANDED_NODES = 3_000_000
+
+
 def _copied(value: object) -> object:
     """A copy of a mutable attribute value, so parts do not share one dict."""
     return dict(value) if isinstance(value, dict) else value
@@ -141,7 +148,9 @@ class PartState:
     octave: int = DEFAULT_OCTAVE
     tempo: float = float(DEFAULT_TEMPO)  # BPM
     volume: int = DEFAULT_VOLUME  # 0-127, default mf (54% of 127)
-    quantization: float = DEFAULT_QUANTIZATION  # Fraction of duration sounded; may exceed 1
+    quantization: float = (
+        DEFAULT_QUANTIZATION  # Fraction of duration sounded; may exceed 1
+    )
     default_duration: float = DEFAULT_DURATION  # Beats (quarter note = 1 beat)
     current_time: float = 0.0  # Current time in seconds
     # Factor applied to note and rest lengths inside a cram expression
@@ -207,6 +216,7 @@ class GeneratorState:
     master_part: str | None = None  # Name of the first declared part
     master_tempos: dict[float, float] = field(default_factory=dict)
     global_tempos: dict[float, float] = field(default_factory=dict)
+    expanded_nodes: int = 0  # Nodes visited or measured; see MAX_EXPANDED_NODES
 
 
 class MidiGenerator(ASTVisitor):
@@ -222,6 +232,24 @@ class MidiGenerator(ASTVisitor):
         self.sequence = MidiSequence()
         self.state = GeneratorState()
         self.channel_assignment = ChannelAssignment()
+        self._attribute_position: object = None
+
+    def visit(self, node: ASTNode) -> object:
+        self._count_expansion(node)
+        return super().visit(node)
+
+    def _count_expansion(self, node: ASTNode) -> None:
+        """Abort a score that expands past MAX_EXPANDED_NODES, even if lax."""
+        self.state.expanded_nodes += 1
+        if self.state.expanded_nodes > MAX_EXPANDED_NODES:
+            raise AldaGenerationError(
+                Diagnostic(
+                    f"Score expands to more than {MAX_EXPANDED_NODES:,} events; "
+                    "check repeat counts and nested variables.",
+                    getattr(node, "position", None),
+                    code="score-too-large",
+                )
+            )
 
     def generate(self, ast: RootNode) -> MidiSequence:
         """Generate a MIDI sequence from an Alda AST.
@@ -242,6 +270,7 @@ class MidiGenerator(ASTVisitor):
 
         self._separate_voice_group_overlaps()
         self._emit_channel_settings()
+        self._report_shared_pinned_channels()
 
         # Turn the parts' placeholder channels into real MIDI channels, now
         # that the score's shape is known.
@@ -469,9 +498,7 @@ class MidiGenerator(ASTVisitor):
         def key(name: str) -> object:
             return "percussion" if is_percussion(name) else lookup_instrument(name)
 
-        stock = [
-            n for n in names if n not in self.state.aliases and key(n) is not None
-        ]
+        stock = [n for n in names if n not in self.state.aliases and key(n) is not None]
         if alias is None:
             for name in stock:
                 if key(name) in self.state.named_instances:
@@ -523,7 +550,7 @@ class MidiGenerator(ASTVisitor):
                 # No explicit accidentals - check key signature
                 letter = node.letter.lower()
                 if letter in part.key_signature:
-                    accidentals = [part.key_signature[letter]]
+                    accidentals = list(part.key_signature[letter])
             elif "_" in accidentals:
                 # Natural sign explicitly cancels key signature
                 accidentals = []
@@ -660,6 +687,15 @@ class MidiGenerator(ASTVisitor):
             # All active parts, so 'violin/viola:' sets the attribute on both.
             parts = self._get_all_part_states()
 
+        self._attribute_position = node.position
+        arity = 0 if func_name in DYNAMICS_VELOCITY else 1
+        if len(args) > arity:
+            self._warn(
+                f"({func_name}) takes {arity} argument{'s' * (arity != 1)}; "
+                "the rest are ignored.",
+                args[arity].position,
+                code="invalid-attribute-value",
+            )
         getattr(self, handler_name)(func_name, args, parts)
 
     @staticmethod
@@ -668,6 +704,22 @@ class MidiGenerator(ASTVisitor):
         if args and isinstance(args[0], LispNumberNode):
             return float(args[0].value)
         return None
+
+    def _reject_arg(self, func_name: str, args: list, requirement: str) -> None:
+        """Report an attribute argument that is missing or of the wrong kind."""
+        self._warn(
+            f"({func_name}) needs {requirement}; ignored.",
+            args[0].position if args else self._attribute_position,
+            code="invalid-attribute-value",
+        )
+
+    def _integer_arg(self, func_name: str, args: list) -> int | None:
+        """The first argument as an integer, or None (reported) if it is not one."""
+        value = self._number_arg(args)
+        if value is None or not value.is_integer():
+            self._reject_arg(func_name, args, "an integer")
+            return None
+        return int(value)
 
     def _checked_arg(
         self,
@@ -684,6 +736,7 @@ class MidiGenerator(ASTVisitor):
         """
         value = self._number_arg(args)
         if value is None:
+            self._reject_arg(func_name, args, "a number")
             return None
         if positive and value <= minimum:
             requirement = "a positive number"
@@ -786,14 +839,12 @@ class MidiGenerator(ASTVisitor):
     @handles("octave", "octave!")
     def _set_octave(self, func_name: str, args: list, parts: list[PartState]) -> None:
         """Set the octave to a number, or shift it with 'up / 'down."""
-        if not args:
-            return
-
         target = self._target_parts(func_name, parts)
-        octave = self._number_arg(args)
-        if octave is not None:
-            for part in target:
-                part.octave = int(octave)
+        if args and isinstance(args[0], LispNumberNode):
+            octave = self._integer_arg(func_name, args)
+            if octave is not None:
+                for part in target:
+                    part.octave = octave
             return
 
         # 'up and 'down, quoted as Alda writes them or bare for convenience.
@@ -803,7 +854,7 @@ class MidiGenerator(ASTVisitor):
         elif isinstance(arg, LispSymbolNode):
             symbol = arg.name.lower()
         else:
-            return
+            symbol = ""
 
         if symbol == "up":
             for part in target:
@@ -811,6 +862,8 @@ class MidiGenerator(ASTVisitor):
         elif symbol == "down":
             for part in target:
                 part.octave -= 1
+        else:
+            self._reject_arg(func_name, args, "an integer, 'up or 'down")
 
     @handles(*DYNAMICS_VELOCITY)
     def _set_dynamic(self, func_name: str, args: list, parts: list[PartState]) -> None:
@@ -826,6 +879,9 @@ class MidiGenerator(ASTVisitor):
         """Set the key signature applied to unaltered notes."""
         key_sig = self._parse_key_signature(args)
         if key_sig is None:
+            self._reject_arg(
+                func_name, args, "a key such as \"f+ c+\", '(a major) or '(e (flat))"
+            )
             return
         self._set_attribute(func_name, parts, "key_signature", key_sig)
 
@@ -834,10 +890,10 @@ class MidiGenerator(ASTVisitor):
         self, func_name: str, args: list, parts: list[PartState]
     ) -> None:
         """Shift every subsequent note by a number of semitones."""
-        semitones = self._number_arg(args)
+        semitones = self._integer_arg(func_name, args)
         if semitones is None:
             return
-        self._set_attribute(func_name, parts, "transpose", int(semitones))
+        self._set_attribute(func_name, parts, "transpose", semitones)
 
     @handles("set-duration", "set-duration!")
     def _set_duration(self, func_name: str, args: list, parts: list[PartState]) -> None:
@@ -899,10 +955,9 @@ class MidiGenerator(ASTVisitor):
         for it is reported and left where it is rather than silently turning
         into drum hits.
         """
-        channel = self._number_arg(args)
+        channel = self._integer_arg(func_name, args)
         if channel is None:
             return
-        channel = int(channel)
         if not 0 <= channel < MIDI_MAX_CHANNELS:
             self._warn(
                 f"MIDI channel {channel} is outside 0-{MIDI_MAX_CHANNELS - 1}; "
@@ -957,6 +1012,41 @@ class MidiGenerator(ASTVisitor):
                 n.channel = new
             moved[channel] = new
 
+    def _report_shared_pinned_channels(self) -> None:
+        """Report parts with different programs sounding at once on one pinned channel.
+
+        Taking turns is fine: the program is re-sent when the channel changes
+        hands. Sounding at once, each note's program change cuts off the other.
+        """
+        sounding: dict[int, list[tuple[float, int]]] = {}
+        reported: set[int] = set()
+        for note, program, _, _ in sorted(
+            self.state.note_settings, key=lambda s: s[0].start_time
+        ):
+            channel = note.channel
+            if (
+                program is None
+                or channel >= MIDI_MAX_CHANNELS  # virtual, assigned later
+                or channel == MIDI_DRUM_CHANNEL
+                or channel in reported
+            ):
+                continue
+            active = [
+                (end, other)
+                for end, other in sounding.get(channel, [])
+                if end > note.start_time + 1e-9
+            ]
+            if any(other != program for _, other in active):
+                reported.add(channel)
+                self._warn(
+                    f"Parts with different instruments play at the same time "
+                    f"on pinned MIDI channel {channel}; their program changes "
+                    "override each other.",
+                    code="shared-midi-channel",
+                )
+            active.append((note.start_time + note.duration, program))
+            sounding[channel] = active
+
     def _emit_channel_settings(self) -> None:
         """Send the program, pan and track volume each note needs.
 
@@ -1009,7 +1099,7 @@ class MidiGenerator(ASTVisitor):
             return key_signature_from_string(arg.value)
 
         # Quoted list format: '(g minor)
-        if isinstance(arg, LispQuotedNode):
+        if isinstance(arg, LispQuotedNode) and isinstance(arg.value, LispListNode):
             return self._parse_key_sig_quoted(arg.value)
 
         return None
@@ -1037,7 +1127,11 @@ class MidiGenerator(ASTVisitor):
                 # Nested list like (flat) or (sharp)
                 nested = True
                 if elem.elements and isinstance(elem.elements[0], LispSymbolNode):
-                    symbols.append(elem.elements[0].name.lower())
+                    symbols.extend(
+                        e.name.lower()
+                        for e in elem.elements
+                        if isinstance(e, LispSymbolNode)
+                    )
             i += 1
 
         if nested:
@@ -1049,7 +1143,46 @@ class MidiGenerator(ASTVisitor):
 
     def visit_VariableDefinitionNode(self, node: VariableDefinitionNode) -> None:
         """Process a variable definition (store only, don't emit sound)."""
-        self.state.variables[node.name] = node.events
+        events = self._resolve_references(node.events)
+        assert isinstance(events, EventSequenceNode)  # only a reference changes type
+        self.state.variables[node.name] = events
+
+    def _resolve_references(self, node: ASTNode) -> ASTNode:
+        """``node`` with each variable reference replaced by its current value.
+
+        Alda resolves a definition's references when it is defined
+        (client/model/variable.go), so ``x = x x`` doubles the old ``x``.
+        Resolving lazily instead made such a definition recurse forever.
+        An undefined reference is reported here and dropped, so a stored
+        value never contains a reference.
+        """
+        if isinstance(node, VariableReferenceNode):
+            events = self.state.variables.get(node.name)
+            if events is None:
+                self._warn(
+                    f"Undefined variable {node.name!r}.",
+                    node.position,
+                    code="undefined-variable",
+                )
+                return EventSequenceNode(events=[], position=node.position)
+            return events
+        # Every concrete node is a dataclass instance; this narrows the type.
+        if not is_dataclass(node) or isinstance(node, type):
+            return node
+        changes = {}
+        for f in fields(node):
+            value = getattr(node, f.name)
+            if isinstance(value, ASTNode):
+                resolved = self._resolve_references(value)
+            elif isinstance(value, list) and any(isinstance(v, ASTNode) for v in value):
+                resolved = [
+                    self._resolve_references(v) if isinstance(v, ASTNode) else v
+                    for v in value
+                ]
+            else:
+                continue
+            changes[f.name] = resolved
+        return replace(node, **changes) if changes else node
 
     def visit_VariableReferenceNode(self, node: VariableReferenceNode) -> None:
         """Process a variable reference."""
@@ -1169,6 +1302,7 @@ class MidiGenerator(ASTVisitor):
             return self._beats_to_seconds(beats, tempo)
 
         def walk(node, repetition: int) -> float:
+            self._count_expansion(node)
             if isinstance(node, (NoteNode, RestNode)):
                 return secs(node.duration)
             if isinstance(node, CramNode):
@@ -1201,10 +1335,11 @@ class MidiGenerator(ASTVisitor):
 
     def visit_RepeatNode(self, node: RepeatNode) -> None:
         """Process a repeat expression."""
+        outer = self.state.repetition_number
         for i in range(node.times):
             self.state.repetition_number = i + 1
             self.visit(node.event)
-        self.state.repetition_number = 1
+        self.state.repetition_number = outer
 
     def visit_OnRepetitionsNode(self, node: OnRepetitionsNode) -> None:
         """Process an on-repetitions expression."""

@@ -8,7 +8,7 @@ from abc import ABCMeta, abstractmethod
 from contextlib import contextmanager
 from typing import Callable, ContextManager, Generator
 
-from prompt_toolkit.key_binding import KeyPress
+from aldakit.ext.prompt_toolkit.key_binding import KeyPress
 
 __all__ = [
     "Input",

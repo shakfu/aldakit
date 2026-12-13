@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import Callable
 
-from prompt_toolkit.eventloop import InputHook
-from prompt_toolkit.formatted_text import AnyFormattedText
-from prompt_toolkit.input import DummyInput
-from prompt_toolkit.output import DummyOutput
+from aldakit.ext.prompt_toolkit.eventloop import InputHook
+from aldakit.ext.prompt_toolkit.formatted_text import AnyFormattedText
+from aldakit.ext.prompt_toolkit.input import DummyInput
+from aldakit.ext.prompt_toolkit.output import DummyOutput
 
 from .application import Application
 

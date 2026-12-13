@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from ..serialize import format_octave
 from ..theory import PITCH_SEMITONES, SEMITONE_PITCHES, accidental_offset
-from .base import DEFAULT_OCTAVE, ComposeElement, OctaveContext
+from .base import DEFAULT_OCTAVE, ComposeElement, OctaveContext, join_alda_parts
 from .duration import build_duration_node, format_duration
 
 if TYPE_CHECKING:
@@ -130,7 +131,7 @@ class Note(ComposeElement):
         parts: list[str] = []
         octave = ctx.shift_to(self.octave)
         if octave is not None:
-            parts.append(f"o{octave}")
+            parts.append(format_octave(octave))
         parts.append(self.to_alda())
         return parts
 
@@ -271,10 +272,11 @@ class Chord(ComposeElement):
             prefix = ""
             octave = ctx.shift_to(n.octave)
             if octave is not None:
-                prefix = f"o{octave} "
+                prefix = f"{format_octave(octave)} "
             if (
                 i == 0
                 or n.duration is not None
+                or n.dots
                 or n.ms is not None
                 or n.seconds is not None
             ):
@@ -318,7 +320,7 @@ class Seq(ComposeElement):
 
     def to_alda(self) -> str:
         """Convert to Alda source code."""
-        return " ".join(self.to_alda_parts(OctaveContext()))
+        return join_alda_parts(self.to_alda_parts(OctaveContext()))
 
     def to_events(self, ctx: OctaveContext) -> list[ASTNode]:
         """Convert child elements to AST events, threading octave context."""
@@ -727,7 +729,9 @@ class VoiceGroup(ComposeElement):
 
     def to_ast(self) -> VoiceGroupNode:
         """Convert to AST VoiceGroupNode."""
-        return self.to_events(OctaveContext())[0]  # type: ignore[return-value]
+        node = self.to_events(OctaveContext())[0]
+        assert isinstance(node, VoiceGroupNode)
+        return node
 
     def to_alda(self) -> str:
         """Convert to Alda source code."""
@@ -802,11 +806,13 @@ class Variable(ComposeElement):
 
     def to_ast(self) -> VariableDefinitionNode:
         """Convert to AST VariableDefinitionNode."""
-        return self.to_events(OctaveContext())[0]  # type: ignore[return-value]
+        node = self.to_events(OctaveContext())[0]
+        assert isinstance(node, VariableDefinitionNode)
+        return node
 
     def to_alda(self) -> str:
         """Convert to Alda source code."""
-        return self.to_alda_parts(OctaveContext())[0]
+        return self.to_alda_parts(OctaveContext())[0].rstrip("\n")
 
     def to_events(self, ctx: OctaveContext) -> list[ASTNode]:
         """Convert to a VariableDefinitionNode.
@@ -828,7 +834,9 @@ class Variable(ComposeElement):
         parts: list[str] = []
         for elem in self.elements:
             parts.extend(elem.to_alda_parts(body))
-        return [f"{self.name} = {' '.join(parts)}"]
+        # A definition runs to the end of its line, so end the line here:
+        # joined with spaces, what follows was read into the definition.
+        return [f"{self.name} = {' '.join(parts)}\n"]
 
 
 @dataclass(frozen=True)

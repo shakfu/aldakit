@@ -5,10 +5,10 @@ from __future__ import annotations
 from abc import ABCMeta, abstractmethod
 from typing import AsyncGenerator, Callable, Iterable, Sequence
 
-from prompt_toolkit.document import Document
-from prompt_toolkit.eventloop import aclosing, generator_to_async_generator
-from prompt_toolkit.filters import FilterOrBool, to_filter
-from prompt_toolkit.formatted_text import AnyFormattedText, StyleAndTextTuples
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.eventloop import aclosing, generator_to_async_generator
+from aldakit.ext.prompt_toolkit.filters import FilterOrBool, to_filter
+from aldakit.ext.prompt_toolkit.formatted_text import AnyFormattedText, StyleAndTextTuples
 
 __all__ = [
     "Completion",
@@ -48,7 +48,7 @@ class Completion:
         style: str = "",
         selected_style: str = "",
     ) -> None:
-        from prompt_toolkit.formatted_text import to_formatted_text
+        from aldakit.ext.prompt_toolkit.formatted_text import to_formatted_text
 
         self.text = text
         self.start_position = start_position
@@ -86,21 +86,21 @@ class Completion:
     @property
     def display_text(self) -> str:
         "The 'display' field as plain text."
-        from prompt_toolkit.formatted_text import fragment_list_to_text
+        from aldakit.ext.prompt_toolkit.formatted_text import fragment_list_to_text
 
         return fragment_list_to_text(self.display)
 
     @property
     def display_meta(self) -> StyleAndTextTuples:
         "Return meta-text. (This is lazy when using a callable)."
-        from prompt_toolkit.formatted_text import to_formatted_text
+        from aldakit.ext.prompt_toolkit.formatted_text import to_formatted_text
 
         return to_formatted_text(self._display_meta or "")
 
     @property
     def display_meta_text(self) -> str:
         "The 'meta' field as plain text."
-        from prompt_toolkit.formatted_text import fragment_list_to_text
+        from aldakit.ext.prompt_toolkit.formatted_text import fragment_list_to_text
 
         return fragment_list_to_text(self.display_meta)
 

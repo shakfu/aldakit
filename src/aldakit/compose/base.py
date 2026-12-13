@@ -47,6 +47,11 @@ class OctaveContext:
         self.octave = octave
 
 
+def join_alda_parts(parts: list[str]) -> str:
+    """Join source fragments with spaces, keeping line ends they carry."""
+    return " ".join(parts).replace("\n ", "\n").rstrip("\n")
+
+
 class ComposeElement(ABC):
     """Base class for all compose elements.
 

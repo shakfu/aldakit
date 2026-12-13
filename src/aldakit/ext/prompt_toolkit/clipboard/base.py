@@ -7,7 +7,7 @@ from __future__ import annotations
 from abc import ABCMeta, abstractmethod
 from typing import Callable
 
-from prompt_toolkit.selection import SelectionType
+from aldakit.ext.prompt_toolkit.selection import SelectionType
 
 __all__ = [
     "Clipboard",

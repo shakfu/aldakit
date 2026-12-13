@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from prompt_toolkit.completion import CompleteEvent, Completer, Completion
-from prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from aldakit.ext.prompt_toolkit.document import Document
 
 from .compiler import Match, _CompiledGrammar
 

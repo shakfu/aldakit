@@ -19,7 +19,7 @@ from .constants import (
     POLL_INTERVAL_DEFAULT,
     REPL_INSTRUMENT_COLUMNS,
 )
-from .errors import AldaParseError
+from .errors import AldaGenerationError, AldaParseError
 from .midi.backends import LibremidiBackend
 from .midi.generator import generate_midi
 from .midi.smf import write_midi_file
@@ -45,8 +45,17 @@ class ReplSession:
         self.sources: list[str] = []
         self.buffer: str | None = None
         self.buffer_name: str | None = None
+        self._tempo: int | None = DEFAULT_TEMPO
 
-    def add(self, source: str) -> None:
+    def add(self, source: str, tempo: int | None = None) -> None:
+        """Record ``source``, played at ``tempo`` or at a tempo it sets itself.
+
+        A ``(tempo! N)`` line is recorded when the tempo changes, so the saved
+        score plays at the tempo the REPL used.
+        """
+        if tempo is not None and tempo != self._tempo:
+            self.sources.append(f"(tempo! {tempo})")
+        self._tempo = tempo
         self.sources.append(source.strip())
 
     def set_buffer(self, source: str, name: str) -> None:
@@ -70,6 +79,7 @@ class ReplSession:
         self.sources.clear()
         self.buffer = None
         self.buffer_name = None
+        self._tempo = DEFAULT_TEMPO
 
 
 def describe_source(source: str) -> str:
@@ -254,7 +264,7 @@ def load_into_session(ctx: ReplContext, name: str) -> bool:
 
     try:
         summary = describe_source(contents)
-    except AldaParseError as e:
+    except (AldaParseError, AldaGenerationError) as e:
         print(f"Error: {e}")
         return False
 
@@ -305,6 +315,8 @@ def _cmd_save(ctx: ReplContext, arg: str) -> None:
             target.write_text(ctx.session.to_alda(), encoding="utf-8")
     except AldaParseError as e:
         print(f"Error: session does not parse as a single score: {e}")
+    except AldaGenerationError as e:
+        print(f"Error: {e}")
     except OSError as e:
         print(f"Error: {e}")
     else:
@@ -496,7 +508,11 @@ def open_backend(
         concurrent=concurrent,
         virtual_port_name=virtual_port_name,
     )
-    backend._ensure_port_open()
+    try:
+        backend._ensure_port_open()
+    except RuntimeError as error:
+        # A port that does not exist or will not open.
+        raise BackendUnavailable(str(error)) from error
     return backend, virtual_port_name, True
 
 
@@ -536,27 +552,30 @@ def build_context(
             True if the source parsed and produced notes.
         """
         to_play = source
+        tempo = None
         if apply_default_tempo and "(tempo" not in source.lower():
-            to_play = f"(tempo {context.default_tempo}) {source}"
+            # Global, so it also reaches a part the source declares.
+            tempo = context.default_tempo
+            to_play = f"(tempo! {tempo}) {source}"
 
         try:
             ast = parse(to_play, "<repl>")
             sequence = generate_midi(ast)
-        except AldaParseError as error:
+        except (AldaParseError, AldaGenerationError) as error:
             print(f"Error: {error}")
             return False
 
         if not sequence.notes:
             print("(no notes)")
             if record:
-                session.add(source)
+                session.add(source, tempo)
             return False
 
         if verbose:
             print(f"{len(sequence.notes)} notes, {sequence.duration():.2f}s")
 
         if record:
-            session.add(source)
+            session.add(source, tempo)
         slot_id = backend.play(sequence)
 
         if slot_id is None:
@@ -579,7 +598,9 @@ def build_context(
     return context
 
 
-def print_banner(backend: ReplBackend, backend_name: str, supports_concurrent: bool) -> None:
+def print_banner(
+    backend: ReplBackend, backend_name: str, supports_concurrent: bool
+) -> None:
     """Print the greeting a REPL shows before its first prompt."""
     if supports_concurrent:
         mode = "concurrent" if _concurrent(backend).concurrent_mode else "sequential"
@@ -604,7 +625,12 @@ def dispatch(context: ReplContext, source: str) -> None:
     source = source.strip()
     if not source:
         return
-    if source.startswith(":"):
-        handle_command(context, source)
-        return
-    context.play(source)
+    # One line must not end the session, even on an aldakit bug: report it
+    # and keep the session's unsaved work.
+    try:
+        if source.startswith(":"):
+            handle_command(context, source)
+        else:
+            context.play(source)
+    except Exception as error:
+        print(f"Internal error: {type(error).__name__}: {error}")

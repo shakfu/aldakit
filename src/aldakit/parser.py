@@ -9,9 +9,11 @@ from .ast_nodes import (
     BracketedSequenceNode,
     ChordNode,
     CramNode,
+    DurationComponentNode,
     DurationNode,
     EventSequenceNode,
     LispListNode,
+    LispNode,
     LispNumberNode,
     LispQuotedNode,
     LispStringNode,
@@ -632,7 +634,7 @@ class Parser:
             TokenType.NOTE_LENGTH_SECONDS,
         )
 
-    def _parse_duration_component(self) -> ASTNode:
+    def _parse_duration_component(self) -> DurationComponentNode:
         """Parse a single duration component."""
         if self._match(TokenType.NOTE_LENGTH_MS):
             token = self.tokens[self._current - 1]
@@ -645,6 +647,12 @@ class Parser:
         if self._match(TokenType.NOTE_LENGTH):
             token = self.tokens[self._current - 1]
             denominator = token.literal
+            if denominator <= 0:
+                raise AldaSyntaxError(
+                    f"Note length must be positive, not {denominator}",
+                    token.position,
+                    hint="4 is a quarter note, 1 a whole note, 0.5 a double whole note.",
+                )
 
             # Count dots
             dots = 0
@@ -694,7 +702,7 @@ class Parser:
 
         return LispListNode(elements=elements, position=position)
 
-    def _parse_lisp_element(self) -> ASTNode | None:
+    def _parse_lisp_element(self) -> LispNode | None:
         """Parse a single Lisp element."""
         if self._match(TokenType.SYMBOL):
             token = self.tokens[self._current - 1]

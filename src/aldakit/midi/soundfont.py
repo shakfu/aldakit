@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import tempfile
 import urllib.error
 import urllib.request
@@ -272,8 +271,11 @@ class SoundFontManager:
 
         url = str(info["url"])
 
-        # Download to temp file first
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".sf2") as tmp:
+        # A temp file in the target directory makes the final rename atomic,
+        # so target_path only ever holds a complete, verified file.
+        with tempfile.NamedTemporaryFile(
+            dir=target_dir, prefix=f".{filename}.", suffix=".part", delete=False
+        ) as tmp:
             tmp_path = Path(tmp.name)
 
         try:
@@ -292,11 +294,10 @@ class SoundFontManager:
                         f"Hash mismatch for {name}: expected {info['sha256']}, got {actual_hash}"
                     )
 
-            # Move to target location
-            shutil.move(str(tmp_path), str(target_path))
+            os.replace(tmp_path, target_path)
             return target_path
 
-        except Exception:
+        except BaseException:
             # Clean up temp file on error
             if tmp_path.exists():
                 tmp_path.unlink()
@@ -487,7 +488,7 @@ class SoundFontManager:
 # Deprecated alias for SoundFontManager.list_installed(). Attached after the
 # class body: binding the name ``list`` inside it would shadow the builtin for
 # every ``list[...]`` annotation in the class.
-SoundFontManager.list = SoundFontManager.list_installed  # type: ignore[attr-defined]
+setattr(SoundFontManager, "list", SoundFontManager.list_installed)
 
 
 # Default manager instance

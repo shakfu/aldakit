@@ -352,3 +352,22 @@ class TestConfigIntegration:
         assert Config is not None
         assert load_config is not None
         assert get_config_paths is not None
+
+
+class TestMalformedConfigFiles:
+    """configparser's own errors are not ValueErrors; every command tracebacked."""
+
+    @pytest.mark.parametrize(
+        "text, message",
+        [
+            ("tempo = 120\n", "no section headers"),
+            ("[aldakit]\nverbose = maybe\n", "Not a boolean"),
+            ("[aldakit]\ntempo = 0\n", "tempo must be positive"),
+        ],
+    )
+    def test_raises_value_error_naming_the_file(self, tmp_path, text, message):
+        path = tmp_path / "aldakit.ini"
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match=message) as info:
+            _load_file(Config(), path)
+        assert str(path) in str(info.value)

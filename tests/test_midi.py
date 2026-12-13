@@ -351,23 +351,32 @@ class TestVoiceState:
     @staticmethod
     def notes(source):
         seq = generate_midi(parse(source))
-        return sorted((n.start_time, n.pitch) for n in seq.notes)
+        # Rounded rather than compared with approx: pytest 9.2 refuses
+        # approx over nested structures.
+        return sorted((round(n.start_time, 6), n.pitch) for n in seq.notes)
 
     def test_a_repeated_voice_continues(self):
-        assert self.notes("piano: V1: c1 V2: e2 V1: d1 V2: f2") == pytest.approx(
-            [(0, 60), (0, 64), (1.0, 65), (2.0, 62)]
-        )
+        assert self.notes("piano: V1: c1 V2: e2 V1: d1 V2: f2") == [
+            (0, 60),
+            (0, 64),
+            (1.0, 65),
+            (2.0, 62),
+        ]
 
     def test_voices_do_not_share_attributes(self):
         # V1's tempo change does not reach V2
-        assert self.notes("piano: V1: c8 (tempo 60) d V2: e8 f g") == pytest.approx(
-            [(0, 60), (0, 64), (0.25, 62), (0.25, 65), (0.5, 67)]
-        )
+        assert self.notes("piano: V1: c8 (tempo 60) d V2: e8 f g") == [
+            (0, 60),
+            (0, 64),
+            (0.25, 62),
+            (0.25, 65),
+            (0.5, 67),
+        ]
 
     def test_the_last_voice_to_finish_carries_on(self):
         # V2 ends last, so its key signature applies after V0
         source = 'piano: V1: c4 V2: (key-sig "b-") b2 V3: b4 V0: b'
-        assert self.notes(source)[-1] == pytest.approx((1.0, 70))
+        assert self.notes(source)[-1] == (1.0, 70)
 
     @staticmethod
     def write_and_read(source):
@@ -382,15 +391,15 @@ class TestVoiceState:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "out.mid"
             write_midi_file(generate_midi(parse(source)), path)
-            return sorted((n.start_time, n.pitch) for n in read_midi_file(path).notes)
+            return sorted(
+                (round(n.start_time, 6), n.pitch) for n in read_midi_file(path).notes
+            )
 
     def test_a_note_still_sounding_after_the_group_keeps_sounding(self):
         # V1's c lasts 2s; the c after the group starts at 1s. Alda moves the
         # part to a new channel, so both sound.
         source = "piano: (quant 200) V1: c2 V2: e2 V0: d4 c4"
-        assert self.write_and_read(source) == pytest.approx(
-            [(0, 60), (0, 64), (1.0, 62), (1.5, 60)]
-        )
+        assert self.write_and_read(source) == [(0, 60), (0, 64), (1.0, 62), (1.5, 60)]
 
     def test_the_part_moves_channel_only_when_it_must(self):
         seq = generate_midi(parse("piano: V1: c2 V2: e2 V0: c4"))
@@ -916,3 +925,176 @@ class TestTranspose:
         pitches = [n.pitch for n in seq.notes]
         # First motif: C D E, second motif: F G A
         assert pitches == [60, 62, 64, 65, 67, 69]
+
+
+def _pitches(source: str) -> list[int]:
+    return [n.pitch for n in generate_midi(parse(source)).notes]
+
+
+class TestNestedRepeats:
+    """An inner repeat must restore the outer repetition number."""
+
+    def test_alternate_ending_after_inner_repeat(self):
+        assert _pitches("piano: [[c d]*2 e'1 f'2]*2") == [
+            *[60, 62, 60, 62, 64],
+            *[60, 62, 60, 62, 65],
+        ]
+
+    def test_inner_repeat_does_not_hide_later_ending(self):
+        assert _pitches("piano: [c [d]*2 e'2]*2") == [60, 62, 62, 60, 62, 62, 64]
+
+
+class TestVariableResolution:
+    """References resolve when a variable is defined, as in Alda."""
+
+    def test_redefinition_in_terms_of_itself(self):
+        assert _pitches("x = c\nx = x x\npiano: x") == [60, 60]
+
+    def test_later_redefinition_does_not_change_earlier_use(self):
+        assert _pitches("y = c\nx = y\ny = d\npiano: x y") == [60, 62]
+
+    def test_mutual_reference_is_reported_not_recursed(self):
+        sequence_source = "x = y\ny = x\npiano: x"
+        from aldakit.midi.generator import MidiGenerator
+
+        generator = MidiGenerator()
+        sequence = generator.generate(parse(sequence_source))
+        assert sequence.notes == []
+        assert [d.code for d in generator.diagnostics] == ["undefined-variable"]
+
+
+class TestExpansionLimit:
+    def test_huge_repeat_is_refused(self):
+        from aldakit.errors import AldaGenerationError
+
+        with pytest.raises(AldaGenerationError, match="expands to more than"):
+            generate_midi(parse("piano: [c]*100000000"))
+
+    def test_exponential_variables_are_refused(self):
+        from aldakit.errors import AldaGenerationError
+
+        names = [f"v{chr(97 + i)}{chr(97 + i)}" for i in range(25)]
+        lines = ["vaa = c c"]
+        lines += [f"{names[i]} = {names[i - 1]} {names[i - 1]}" for i in range(1, 25)]
+        lines.append(f"piano: {names[-1]}")
+        with pytest.raises(AldaGenerationError, match="expands to more than"):
+            generate_midi(parse("\n".join(lines)))
+
+    def test_long_score_generates_in_linear_time(self):
+        # Channel conflict detection copied a list per note: 200k notes
+        # took 112 s. Now about 0.4 s for 100k.
+        import time
+
+        start = time.perf_counter()
+        sequence = generate_midi(parse("piano: [c16]*100000"))
+        assert len(sequence.notes) == 100000
+        assert time.perf_counter() - start < 10
+
+
+class TestMalformedAttributes:
+    @staticmethod
+    def _codes(source: str) -> list[str]:
+        from aldakit.midi.generator import MidiGenerator
+
+        generator = MidiGenerator()
+        generator.generate(parse(source))
+        return [d.code for d in generator.diagnostics]
+
+    def test_quoted_symbol_key_signature_is_ignored(self):
+        assert _pitches("piano: (key-sig 'c) f") == [65]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            'piano: (key-sig "z major") c',
+            'piano: (key-sig "f+ minr") c',
+            "piano: (key-sig 'c) c",
+            'piano: (tempo "x") c',
+            "piano: (vol) c",
+            "piano: (tempo 60 90) c",
+            "piano: (vol 1e3) c",
+            "piano: (octave 1.5) c",
+            "piano: (octave 'sideways) c",
+            "piano: (transpose 0.5) c",
+            "piano: (midi-channel 2.5) c",
+        ],
+    )
+    def test_bad_argument_is_reported(self, source):
+        assert self._codes(source) == ["invalid-attribute-value"]
+
+    def test_bad_octave_leaves_the_octave_unchanged(self):
+        assert _pitches("piano: o5 (octave 1.5) c") == [72]
+
+    def test_string_key_name_sets_the_key(self):
+        # F sharp minor has three sharps, so f, c and g are all raised.
+        assert _pitches('piano: (key-sig "f+ minor") f c g') == [66, 61, 68]
+
+    @pytest.mark.parametrize(
+        "source", ['piano: (key-sig "f++") f', "piano: (key-sig '(f (sharp sharp))) f"]
+    )
+    def test_double_sharp_in_key_signature(self, source):
+        assert _pitches(source) == [67]
+
+    def test_parts_with_different_programs_at_once_on_one_pinned_channel(self):
+        source = "piano: (midi-channel 3) c\nviolin: (midi-channel 3) c"
+        assert self._codes(source) == ["shared-midi-channel"]
+
+    def test_parts_may_take_turns_on_a_pinned_channel(self):
+        source = "piano: (midi-channel 3) c\nviolin: (midi-channel 3) r c"
+        assert self._codes(source) == []
+
+    def test_parts_with_one_program_may_share_a_pinned_channel(self):
+        source = 'piano "a": (midi-channel 3) c\npiano "b": (midi-channel 3) c'
+        assert self._codes(source) == []
+
+
+class TestZeroLengthNotesInSmf:
+    """Off sorts before on at one tick, so a zero-length note stuck on."""
+
+    @pytest.mark.parametrize("source", ["piano: (quant 0) c d", "piano: c0ms d"])
+    def test_no_note_is_left_sounding(self, tmp_path, source):
+        import struct
+
+        from aldakit.midi.smf import write_midi_file
+        from aldakit.midi.smf_reader import _parse_track_events
+
+        path = tmp_path / "zero.mid"
+        write_midi_file(generate_midi(parse(source)), path)
+        data = path.read_bytes()
+        offset = 8 + struct.unpack(">I", data[4:8])[0]
+        sounding: set[tuple[int, int]] = set()
+        while offset < len(data):
+            length = struct.unpack(">I", data[offset + 4 : offset + 8])[0]
+            chunk = data[offset + 8 : offset + 8 + length]
+            for _, event in _parse_track_events(chunk):
+                kind, key = event[0] & 0xF0, (event[0] & 0x0F, event[1:2])
+                if kind == 0x90 and event[2] > 0:
+                    sounding.add(key)
+                elif kind == 0x80 or (kind == 0x90 and event[2] == 0):
+                    sounding.discard(key)
+            offset += 8 + length
+        assert sounding == set()
+
+
+class TestSmfWriterValues:
+    def _round_trip(self, tmp_path, source):
+        from aldakit.midi.smf import write_midi_file
+        from aldakit.midi.smf_reader import read_midi_file
+
+        path = tmp_path / "out.mid"
+        write_midi_file(generate_midi(parse(source)), path)
+        return read_midi_file(path).notes
+
+    def test_tempo_below_smf_range_keeps_its_timing(self, tmp_path):
+        # 1 bpm does not fit the 3-byte tempo field; the note must still last
+        # 54 s (60 s at 90% quantization).
+        (note,) = self._round_trip(tmp_path, "piano: (tempo 1) c")
+        assert note.duration == pytest.approx(54.0, abs=0.01)
+
+    def test_ticks_are_rounded_not_truncated(self):
+        from aldakit.midi.smf import TempoMap
+
+        sequence = generate_midi(parse("piano: (tempo 25) c8"))
+        tempo_map = TempoMap(sequence)
+        # 3.6 s at 25 bpm is 720 ticks; in floating point it is 719.9999...
+        assert tempo_map.seconds_to_ticks(3.5999999999999996) == 720

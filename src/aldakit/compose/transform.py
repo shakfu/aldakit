@@ -9,9 +9,12 @@ For MIDI-level transformers (timing, velocity), see aldakit.midi.transform.
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from typing import TYPE_CHECKING, Callable, TypeVar
 
-from .core import Chord, Note, Rest, Seq
+from .attributes import OctaveDown, OctaveSet, OctaveUp
+from .core import Chord, Cram, Note, Repeat, Rest, Seq, Variable, Voice, VoiceGroup
+from .duration import DEFAULT_DENOMINATOR
 
 if TYPE_CHECKING:
     pass
@@ -24,8 +27,118 @@ T = TypeVar("T")
 # =============================================================================
 
 
+def _rebuild(elem: object, walk: Callable[[list], list]) -> object:
+    """``elem`` with ``walk`` applied to each element list it contains.
+
+    Returns None for an element that contains none.
+    """
+    if isinstance(elem, Seq):
+        # A plain Seq: a parsed one's stored AST would no longer match.
+        return Seq(elements=walk(list(elem.elements)), metadata=dict(elem.metadata))
+    if isinstance(elem, Repeat):
+        return replace(elem, element=walk([elem.element])[0])
+    if isinstance(elem, (Cram, Voice, Variable)):
+        return replace(elem, elements=walk(list(elem.elements)))
+    if isinstance(elem, VoiceGroup):
+        return replace(elem, voices=[_rebuild(v, walk) for v in elem.voices])
+    return None
+
+
+def _resolve_octaves(elements: list, octave: int | None) -> tuple[list, int | None]:
+    """Give each note the octave it plays in, where that is known.
+
+    Alda octaves are stateful, so a note without one plays in the octave the
+    notes before it left. Transforms read ``Note.midi_pitch``, which assumes 4
+    for such a note. Notes before any known octave are left as they are.
+
+    Returns:
+        The elements, and the octave in effect after them (None if unknown).
+    """
+
+    def place(note: Note) -> Note:
+        nonlocal octave
+        if note.octave is not None:
+            octave = note.octave
+            return note
+        return note.with_octave(octave) if octave is not None else note
+
+    out: list = []
+    for elem in elements:
+        if isinstance(elem, Note):
+            elem = place(elem)
+        elif isinstance(elem, Chord):
+            elem = replace(elem, notes=tuple(place(n) for n in elem.notes))
+        elif isinstance(elem, OctaveSet):
+            octave = elem.value
+        elif isinstance(elem, (OctaveUp, OctaveDown)):
+            step = 1 if isinstance(elem, OctaveUp) else -1
+            octave = octave + step if octave is not None else None
+        elif isinstance(elem, (Seq, Cram)):
+            inner, octave = _resolve_octaves(list(elem.elements), octave)
+            elem = _rebuild(elem, lambda _, inner=inner: inner)
+        elif isinstance(elem, Repeat):
+            inner, after = _resolve_octaves([elem.element], octave)
+            if after != octave:
+                # Later passes start where the body ends, not where it began.
+                inner, after = _resolve_octaves([elem.element], None)
+            elem, octave = replace(elem, element=inner[0]), after
+        elif isinstance(elem, VoiceGroup):
+            start = octave
+            elem = replace(
+                elem,
+                voices=[
+                    replace(v, elements=_resolve_octaves(list(v.elements), start)[0])
+                    for v in elem.voices
+                ],
+            )
+            octave = None  # depends on which voice ends last
+        elif isinstance(elem, Variable):
+            # Played wherever it is referenced, so from an unknown octave.
+            elem = replace(
+                elem, elements=_resolve_octaves(list(elem.elements), None)[0]
+            )
+        out.append(elem)
+    return out, octave
+
+
+def _map_notes(sequence: Seq, change: Callable[[Note], Note]) -> Seq:
+    """Apply ``change`` to every note, at any depth, after resolving octaves."""
+
+    def walk(elements: list) -> list:
+        out = []
+        for elem in elements:
+            if isinstance(elem, Note):
+                out.append(change(elem))
+            elif isinstance(elem, Chord):
+                out.append(replace(elem, notes=tuple(change(n) for n in elem.notes)))
+            else:
+                rebuilt = _rebuild(elem, walk)
+                out.append(elem if rebuilt is None else rebuilt)
+        return out
+
+    elements, _ = _resolve_octaves(list(sequence.elements), None)
+    return Seq(elements=walk(elements), metadata=dict(sequence.metadata))
+
+
+def _first_pitch(elements: list) -> int | None:
+    for elem in elements:
+        if isinstance(elem, Note):
+            return elem.midi_pitch
+        if isinstance(elem, Chord) and elem.notes:
+            return elem.notes[0].midi_pitch
+        if isinstance(elem, Seq):
+            found = _first_pitch(list(elem.elements))
+            if found is not None:
+                return found
+    return None
+
+
 def transpose(sequence: Seq, semitones: int) -> Seq:
     """Transpose all notes in a sequence by the given number of semitones.
+
+    Notes inside chords, repeats, crams, voices and nested sequences are
+    transposed too. A note without an octave is read in the octave the notes
+    before it set, as Alda plays it.
 
     Args:
         sequence: The sequence to transpose.
@@ -40,19 +153,7 @@ def transpose(sequence: Seq, semitones: int) -> Seq:
         >>> transposed.to_alda()
         'f g a'
     """
-    new_elements = []
-    for elem in sequence.elements:
-        if isinstance(elem, Note):
-            new_elements.append(elem.transpose(semitones))
-        elif isinstance(elem, Chord):
-            new_notes = tuple(n.transpose(semitones) for n in elem.notes)
-            new_elements.append(Chord(notes=new_notes, duration=elem.duration))
-        elif isinstance(elem, Seq):
-            new_elements.append(transpose(elem, semitones))
-        else:
-            # Rest and other elements pass through unchanged
-            new_elements.append(elem)
-    return Seq(elements=new_elements)
+    return _map_notes(sequence, lambda n: n.transpose(semitones))
 
 
 def invert(sequence: Seq, axis: int | None = None) -> Seq:
@@ -74,43 +175,11 @@ def invert(sequence: Seq, axis: int | None = None) -> Seq:
         >>> inverted = invert(melody)  # Invert around C
         >>> # C stays C, E (4 semitones up) becomes Ab (4 down), G (7 up) becomes F (7 down)
     """
-    # Find first note to use as axis if not specified
-    inversion_axis: int
-    if axis is None:
-        found_axis: int | None = None
-        for elem in sequence.elements:
-            if isinstance(elem, Note):
-                found_axis = elem.midi_pitch
-                break
-        if found_axis is None:
-            # No notes found, return unchanged
-            return Seq(elements=list(sequence.elements))
-        inversion_axis = found_axis
-    else:
-        inversion_axis = axis
-
-    new_elements = []
-    for elem in sequence.elements:
-        if isinstance(elem, Note):
-            # Reflect around axis: new_pitch = 2 * axis - old_pitch
-            current_pitch = elem.midi_pitch
-            new_midi_pitch = 2 * inversion_axis - current_pitch
-            # Calculate the transposition needed
-            delta = new_midi_pitch - current_pitch
-            new_elements.append(elem.transpose(delta))
-        elif isinstance(elem, Chord):
-            new_notes = []
-            for n in elem.notes:
-                current_pitch = n.midi_pitch
-                new_midi_pitch = 2 * inversion_axis - current_pitch
-                delta = new_midi_pitch - current_pitch
-                new_notes.append(n.transpose(delta))
-            new_elements.append(Chord(notes=tuple(new_notes), duration=elem.duration))
-        elif isinstance(elem, Seq):
-            new_elements.append(invert(elem, inversion_axis))
-        else:
-            new_elements.append(elem)
-    return Seq(elements=new_elements)
+    resolved, _ = _resolve_octaves(list(sequence.elements), None)
+    pivot = axis if axis is not None else _first_pitch(resolved)
+    if pivot is None:
+        return Seq(elements=list(sequence.elements), metadata=dict(sequence.metadata))
+    return _map_notes(sequence, lambda n: n.transpose(2 * (pivot - n.midi_pitch)))
 
 
 def reverse(sequence: Seq) -> Seq:
@@ -175,6 +244,66 @@ def retrograde_inversion(sequence: Seq, axis: int | None = None) -> Seq:
 # =============================================================================
 
 
+def _scale_length(
+    duration: int | None, dots: int, factor: float
+) -> tuple[int | float, int]:
+    """The note value and dots ``factor`` times as long as ``duration``/``dots``.
+
+    Raises:
+        ValueError: If no single note value with up to three dots has that
+            length. Rounding to the nearest one would change the rhythm.
+    """
+    denominator = duration if duration is not None else DEFAULT_DENOMINATOR
+    target = 4 / denominator * (2 - 0.5**dots) * factor
+    for new_dots in range(4):
+        candidate = 4 / (target / (2 - 0.5**new_dots))
+        if abs(candidate - round(candidate)) < 1e-9 and round(candidate) >= 1:
+            return round(candidate), new_dots
+        if candidate in (0.5, 0.25):  # double and quadruple whole notes
+            return candidate, new_dots
+    raise ValueError(
+        f"Scaling a {denominator}{'.' * dots} note by {factor:g} gives no "
+        "single note value"
+    )
+
+
+def _scale_durations(sequence: Seq, factor: float) -> Seq:
+    """Multiply every length in ``sequence``, at any depth, by ``factor``."""
+
+    def scale(elem):
+        if elem.ms is not None:
+            return replace(elem, ms=elem.ms * factor)
+        if elem.seconds is not None:
+            return replace(elem, seconds=elem.seconds * factor)
+        if elem.duration is None and not elem.dots:
+            return elem  # inherits the default length, which is unknown
+        duration, dots = _scale_length(elem.duration, elem.dots, factor)
+        return replace(elem, duration=duration, dots=dots)
+
+    def walk(elements: list) -> list:
+        out = []
+        for elem in elements:
+            if isinstance(elem, (Note, Rest)):
+                out.append(scale(elem))
+            elif isinstance(elem, Chord):
+                notes = tuple(scale(n) for n in elem.notes)
+                if elem.duration is not None or elem.dots:
+                    duration, dots = _scale_length(elem.duration, elem.dots, factor)
+                    out.append(replace(elem, notes=notes, duration=duration, dots=dots))
+                else:
+                    out.append(replace(elem, notes=notes))
+            elif isinstance(elem, Cram) and (elem.duration is not None or elem.dots):
+                # The cram's own length scales; its contents keep proportions.
+                duration, dots = _scale_length(elem.duration, elem.dots, factor)
+                out.append(replace(elem, duration=duration, dots=dots))
+            else:
+                rebuilt = _rebuild(elem, walk)
+                out.append(elem if rebuilt is None else rebuilt)
+        return out
+
+    return Seq(elements=walk(list(sequence.elements)), metadata=dict(sequence.metadata))
+
+
 def augment(sequence: Seq, factor: int = 2) -> Seq:
     """Augment (lengthen) all durations in a sequence.
 
@@ -185,56 +314,17 @@ def augment(sequence: Seq, factor: int = 2) -> Seq:
     Returns:
         A new sequence with longer note values.
 
+    Raises:
+        ValueError: If a scaled length is no single note value, such as an
+            eighth note times 11.
+
     Examples:
         >>> melody = seq(note("c", duration=8), note("d", duration=8))
         >>> augmented = augment(melody, 2)  # 8th notes become quarter notes
         >>> augmented.to_alda()
         'c4 d4'
     """
-    new_elements = []
-    for elem in sequence.elements:
-        if isinstance(elem, Note):
-            if elem.duration is not None:
-                # Duration denominator: smaller = longer, so divide by factor
-                new_dur = max(1, elem.duration // factor)
-                new_elements.append(elem.with_duration(new_dur))
-            elif elem.ms is not None:
-                from dataclasses import replace
-
-                new_elements.append(replace(elem, ms=elem.ms * factor))
-            elif elem.seconds is not None:
-                from dataclasses import replace
-
-                new_elements.append(replace(elem, seconds=elem.seconds * factor))
-            else:
-                new_elements.append(elem)
-        elif isinstance(elem, Rest):
-            if elem.duration is not None:
-                from dataclasses import replace
-
-                new_dur = max(1, elem.duration // factor)
-                new_elements.append(replace(elem, duration=new_dur))
-            elif elem.ms is not None:
-                from dataclasses import replace
-
-                new_elements.append(replace(elem, ms=elem.ms * factor))
-            elif elem.seconds is not None:
-                from dataclasses import replace
-
-                new_elements.append(replace(elem, seconds=elem.seconds * factor))
-            else:
-                new_elements.append(elem)
-        elif isinstance(elem, Chord):
-            if elem.duration is not None:
-                new_dur = max(1, elem.duration // factor)
-                new_elements.append(Chord(notes=elem.notes, duration=new_dur))
-            else:
-                new_elements.append(elem)
-        elif isinstance(elem, Seq):
-            new_elements.append(augment(elem, factor))
-        else:
-            new_elements.append(elem)
-    return Seq(elements=new_elements)
+    return _scale_durations(sequence, factor)
 
 
 def diminish(sequence: Seq, factor: int = 2) -> Seq:
@@ -247,56 +337,16 @@ def diminish(sequence: Seq, factor: int = 2) -> Seq:
     Returns:
         A new sequence with shorter note values.
 
+    Raises:
+        ValueError: If a scaled length is no single note value.
+
     Examples:
         >>> melody = seq(note("c", duration=4), note("d", duration=4))
         >>> diminished = diminish(melody, 2)  # Quarter notes become 8th notes
         >>> diminished.to_alda()
         'c8 d8'
     """
-    new_elements = []
-    for elem in sequence.elements:
-        if isinstance(elem, Note):
-            if elem.duration is not None:
-                # Duration denominator: larger = shorter, so multiply by factor
-                new_dur = elem.duration * factor
-                new_elements.append(elem.with_duration(new_dur))
-            elif elem.ms is not None:
-                from dataclasses import replace
-
-                new_elements.append(replace(elem, ms=elem.ms / factor))
-            elif elem.seconds is not None:
-                from dataclasses import replace
-
-                new_elements.append(replace(elem, seconds=elem.seconds / factor))
-            else:
-                new_elements.append(elem)
-        elif isinstance(elem, Rest):
-            if elem.duration is not None:
-                from dataclasses import replace
-
-                new_dur = elem.duration * factor
-                new_elements.append(replace(elem, duration=new_dur))
-            elif elem.ms is not None:
-                from dataclasses import replace
-
-                new_elements.append(replace(elem, ms=elem.ms / factor))
-            elif elem.seconds is not None:
-                from dataclasses import replace
-
-                new_elements.append(replace(elem, seconds=elem.seconds / factor))
-            else:
-                new_elements.append(elem)
-        elif isinstance(elem, Chord):
-            if elem.duration is not None:
-                new_dur = elem.duration * factor
-                new_elements.append(Chord(notes=elem.notes, duration=new_dur))
-            else:
-                new_elements.append(elem)
-        elif isinstance(elem, Seq):
-            new_elements.append(diminish(elem, factor))
-        else:
-            new_elements.append(elem)
-    return Seq(elements=new_elements)
+    return _scale_durations(sequence, 1 / factor)
 
 
 def fragment(sequence: Seq, length: int) -> Seq:

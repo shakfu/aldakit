@@ -4,7 +4,7 @@ The default styling.
 
 from __future__ import annotations
 
-from prompt_toolkit.cache import memoized
+from aldakit.ext.prompt_toolkit.cache import memoized
 
 from .base import ANSI_COLOR_NAMES, BaseStyle
 from .named_colors import NAMED_COLORS

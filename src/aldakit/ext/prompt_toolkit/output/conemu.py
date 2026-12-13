@@ -6,7 +6,7 @@ assert sys.platform == "win32"
 
 from typing import Any, TextIO
 
-from prompt_toolkit.data_structures import Size
+from aldakit.ext.prompt_toolkit.data_structures import Size
 
 from .base import Output
 from .color_depth import ColorDepth

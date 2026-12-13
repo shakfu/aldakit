@@ -3,10 +3,10 @@ from __future__ import annotations
 from typing import (TYPE_CHECKING, Any, Callable, Iterable, List, Tuple, Union,
                     cast)
 
-from prompt_toolkit.mouse_events import MouseEvent
+from aldakit.ext.prompt_toolkit.mouse_events import MouseEvent
 
 if TYPE_CHECKING:
-    from prompt_toolkit.key_binding.key_bindings import NotImplementedOrNone
+    from aldakit.ext.prompt_toolkit.key_binding.key_bindings import NotImplementedOrNone
     from typing_extensions import Protocol
 
 __all__ = [

@@ -7,8 +7,8 @@ from __future__ import annotations
 from abc import ABCMeta, abstractmethod
 from typing import Callable, Hashable
 
-from prompt_toolkit.document import Document
-from prompt_toolkit.formatted_text.base import StyleAndTextTuples
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.formatted_text.base import StyleAndTextTuples
 
 __all__ = [
     "Lexer",

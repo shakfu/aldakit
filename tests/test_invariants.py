@@ -124,9 +124,7 @@ class TestCommentsAreNotMusic:
     @pytest.mark.parametrize("path", COMMENT_CORPUS, ids=lambda p: p.name)
     def test_removing_comments_changes_nothing(self, path):
         source = path.read_text(encoding="utf-8")
-        stripped = "\n".join(
-            re.sub(r"#.*$", "", line) for line in source.splitlines()
-        )
+        stripped = "\n".join(re.sub(r"#.*$", "", line) for line in source.splitlines())
         assert music_of(stripped, path.name) == music_of(source, path.name), (
             f"{path.name} sounds different with its comments removed"
         )

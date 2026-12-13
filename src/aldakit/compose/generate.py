@@ -163,6 +163,8 @@ def random_walk(
     """
     if intervals is None:
         intervals = [-2, -1, 1, 2]
+    if min_pitch > max_pitch:
+        raise ValueError("min_pitch must not exceed max_pitch")
 
     if steps < 1:
         return seq()
@@ -179,14 +181,7 @@ def random_walk(
         interval = rng.choice(intervals)
         new_midi = current_midi + interval
 
-        # Clamp to range, reflecting if necessary
-        if new_midi < min_pitch:
-            new_midi = min_pitch + (min_pitch - new_midi)
-        elif new_midi > max_pitch:
-            new_midi = max_pitch - (new_midi - max_pitch)
-
-        # Clamp again in case of double reflection
-        new_midi = max(min_pitch, min(max_pitch, new_midi))
+        new_midi = _reflect(new_midi, min_pitch, max_pitch)
 
         # Create note from MIDI pitch
         new_note = _midi_to_note(new_midi, duration=duration)
@@ -222,6 +217,7 @@ def drunk_walk(
         min_pitch: Minimum MIDI pitch.
         max_pitch: Maximum MIDI pitch.
         bias: Directional bias (-1 to 1). Positive = upward, negative = downward.
+            It moves the most likely step to ``bias * max_step``.
         seed: Optional random seed for reproducibility.
 
     Returns:
@@ -231,6 +227,10 @@ def drunk_walk(
         >>> drunk_walk("c", 16, max_step=2, duration=8)  # Mostly stepwise
         >>> drunk_walk("g", 8, max_step=5, bias=0.3)    # Slight upward tendency
     """
+    if not -1 <= bias <= 1:
+        raise ValueError("bias must be between -1 and 1")
+    if min_pitch > max_pitch:
+        raise ValueError("min_pitch must not exceed max_pitch")
     if steps < 1:
         return seq()
 
@@ -242,28 +242,9 @@ def drunk_walk(
     current_midi = current.midi_pitch
 
     for _ in range(steps - 1):
-        # Triangular distribution centered at 0, favoring small steps
-        # We generate by summing two uniform random values
-        step = rng.randint(-max_step, max_step)
-
-        # Apply bias
-        if bias != 0:
-            bias_step = int(bias * max_step * rng.random())
-            step += bias_step
-
-        # Second random component to create triangular-ish distribution
-        step2 = rng.randint(-max_step, max_step)
-        interval = (step + step2) // 2
-
-        new_midi = current_midi + interval
-
-        # Clamp to range
-        if new_midi < min_pitch:
-            new_midi = min_pitch + (min_pitch - new_midi) % (max_pitch - min_pitch)
-        elif new_midi > max_pitch:
-            new_midi = max_pitch - (new_midi - max_pitch) % (max_pitch - min_pitch)
-
-        new_midi = max(min_pitch, min(max_pitch, new_midi))
+        # round() is symmetric about 0, so an unbiased walk does not drift.
+        interval = round(rng.triangular(-max_step, max_step, bias * max_step))
+        new_midi = _reflect(current_midi + interval, min_pitch, max_pitch)
 
         new_note = _midi_to_note(new_midi, duration=duration)
         elements.append(new_note)
@@ -434,7 +415,12 @@ def rest_probability(
         if isinstance(elem, Note) and rng.random() < probability:
             # Replace note with rest of same duration
             elements.append(
-                rest(duration=elem.duration, ms=elem.ms, seconds=elem.seconds)
+                rest(
+                    duration=elem.duration,
+                    dots=elem.dots,
+                    ms=elem.ms,
+                    seconds=elem.seconds,
+                )
             )
         else:
             elements.append(elem)
@@ -1005,6 +991,15 @@ def turing_machine(
 # =============================================================================
 # Helper Functions
 # =============================================================================
+
+
+def _reflect(pitch: int, low: int, high: int) -> int:
+    """Reflect a pitch that left ``[low, high]`` back in, then clamp it."""
+    if pitch < low:
+        pitch = 2 * low - pitch
+    elif pitch > high:
+        pitch = 2 * high - pitch
+    return max(low, min(high, pitch))
 
 
 def _midi_to_note(midi_pitch: int, *, duration: int | None = None) -> Note:

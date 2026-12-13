@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Callable, Literal
 
-from .._libremidi import (  # type: ignore[import-not-found]
+from .._libremidi import (
     MidiIn,
     MidiMessage,
     Observer,

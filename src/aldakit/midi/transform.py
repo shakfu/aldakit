@@ -127,18 +127,21 @@ def swing(
 
     Args:
         sequence: The MIDI sequence to swing.
-        amount: How much to delay offbeats (0.0 = straight, 0.5 = triplet feel).
-                0.33 is a typical light swing.
-        grid: The beat division to swing on in seconds (default 0.5 = half notes
-              at 60 BPM, which swings 8th notes).
+        amount: How far to delay offbeats, as a fraction of half the grid.
+                An offbeat moves from 1/2 to (1 + amount) / 2 of the grid:
+                0.0 is straight, 0.33 is triplet swing, and 0.5 is a dotted
+                eighth-sixteenth shuffle.
+        grid: The length in seconds of one beat whose offbeat is swung.
+              The default 0.5 is a quarter note at 120 BPM, which swings
+              eighth notes.
 
     Returns:
         A new MidiSequence with swing applied.
 
     Examples:
-        >>> # Light swing on 8th notes at 120 BPM
-        >>> swung = swing(midi_seq, amount=0.33, grid=0.25)
-        >>> # Heavy shuffle
+        >>> # Triplet swing on eighth notes at 120 BPM
+        >>> swung = swing(midi_seq, amount=0.33, grid=0.5)
+        >>> # Shuffled sixteenth notes at 120 BPM
         >>> shuffled = swing(midi_seq, amount=0.5, grid=0.25)
     """
     if grid <= 0:
@@ -216,6 +219,25 @@ def stretch(sequence: MidiSequence, factor: float) -> MidiSequence:
     )
 
 
+def _cut_state(events: list, cut: float, offset: float, end, key) -> list:
+    """Program, control or tempo changes after cutting a sequence at ``cut``.
+
+    Changes from ``cut`` (up to ``end``, if given) move by ``offset``. Before
+    ``cut``, the last change for each ``key`` is kept at time 0: dropping it
+    lost the instrument, pan or tempo the kept notes play with.
+    """
+    ordered = sorted(events, key=lambda e: e.time)
+    carried = {key(e): e for e in ordered if e.time < cut}
+    restated = {key(e) for e in ordered if e.time == cut}
+    result = [replace(e, time=0.0) for k, e in carried.items() if k not in restated]
+    result += [
+        replace(e, time=e.time + offset)
+        for e in ordered
+        if e.time >= cut and (end is None or e.time < end)
+    ]
+    return result
+
+
 def shift(sequence: MidiSequence, offset: float) -> MidiSequence:
     """Shift all events in time by an offset.
 
@@ -242,23 +264,16 @@ def shift(sequence: MidiSequence, offset: float) -> MidiSequence:
             new_dur = note.duration + new_start  # new_start is negative
             new_notes.append(replace(note, start_time=0.0, duration=new_dur))
 
-    new_program_changes = [
-        replace(pc, time=max(0.0, pc.time + offset))
-        for pc in sequence.program_changes
-        if pc.time + offset >= 0
-    ]
-
-    new_control_changes = [
-        replace(cc, time=max(0.0, cc.time + offset))
-        for cc in sequence.control_changes
-        if cc.time + offset >= 0
-    ]
-
-    new_tempo_changes = [
-        replace(tc, time=max(0.0, tc.time + offset))
-        for tc in sequence.tempo_changes
-        if tc.time + offset >= 0
-    ]
+    cut = max(0.0, -offset)
+    new_program_changes = _cut_state(
+        sequence.program_changes, cut, offset, None, lambda pc: pc.channel
+    )
+    new_control_changes = _cut_state(
+        sequence.control_changes, cut, offset, None, lambda cc: (cc.channel, cc.control)
+    )
+    new_tempo_changes = _cut_state(
+        sequence.tempo_changes, cut, offset, None, lambda tc: 0
+    )
 
     return MidiSequence(
         notes=new_notes,
@@ -583,23 +598,19 @@ def trim(
         if start <= note.start_time < end:
             new_notes.append(replace(note, start_time=note.start_time - start))
 
-    new_program_changes = [
-        replace(pc, time=pc.time - start)
-        for pc in sequence.program_changes
-        if start <= pc.time < end
-    ]
-
-    new_control_changes = [
-        replace(cc, time=cc.time - start)
-        for cc in sequence.control_changes
-        if start <= cc.time < end
-    ]
-
-    new_tempo_changes = [
-        replace(tc, time=tc.time - start)
-        for tc in sequence.tempo_changes
-        if start <= tc.time < end
-    ]
+    new_program_changes = _cut_state(
+        sequence.program_changes, start, -start, end, lambda pc: pc.channel
+    )
+    new_control_changes = _cut_state(
+        sequence.control_changes,
+        start,
+        -start,
+        end,
+        lambda cc: (cc.channel, cc.control),
+    )
+    new_tempo_changes = _cut_state(
+        sequence.tempo_changes, start, -start, end, lambda tc: 0
+    )
 
     return MidiSequence(
         notes=new_notes,

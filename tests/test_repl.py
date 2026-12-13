@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 # Initialize vendored packages path
 from aldakit import ext  # noqa: F401
 
-from prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.document import Document
 
 from aldakit import repl_core
 from aldakit.repl import (

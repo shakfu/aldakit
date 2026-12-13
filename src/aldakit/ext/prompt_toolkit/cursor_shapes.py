@@ -4,8 +4,8 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable, Union
 
-from prompt_toolkit.enums import EditingMode
-from prompt_toolkit.key_binding.vi_state import InputMode
+from aldakit.ext.prompt_toolkit.enums import EditingMode
+from aldakit.ext.prompt_toolkit.key_binding.vi_state import InputMode
 
 if TYPE_CHECKING:
     from .application import Application

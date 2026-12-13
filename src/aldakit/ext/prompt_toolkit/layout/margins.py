@@ -7,11 +7,11 @@ from __future__ import annotations
 from abc import ABCMeta, abstractmethod
 from typing import TYPE_CHECKING, Callable
 
-from prompt_toolkit.filters import FilterOrBool, to_filter
-from prompt_toolkit.formatted_text import (StyleAndTextTuples,
+from aldakit.ext.prompt_toolkit.filters import FilterOrBool, to_filter
+from aldakit.ext.prompt_toolkit.formatted_text import (StyleAndTextTuples,
                                            fragment_list_to_text,
                                            to_formatted_text)
-from prompt_toolkit.utils import get_cwidth
+from aldakit.ext.prompt_toolkit.utils import get_cwidth
 
 from .controls import UIContent
 

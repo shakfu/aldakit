@@ -14,6 +14,7 @@ Example:
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import NoReturn
 
 from .ast_nodes import (
@@ -60,9 +61,14 @@ _INDENT = "  "
 
 
 def _format_number(value: int | float) -> str:
-    """Render a number without a trailing ``.0`` for whole values."""
+    """Render a number as Alda reads it: no trailing ``.0``, no exponent.
+
+    ``str(1e-05)`` is ``1e-05``, which scans as a number and a name.
+    """
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
+    if isinstance(value, float):
+        return format(Decimal(repr(value)), "f")
     return str(value)
 
 
@@ -204,7 +210,7 @@ class AldaWriter(ASTVisitor):
     # -- octaves and barlines ---------------------------------------------
 
     def visit_OctaveSetNode(self, node: OctaveSetNode) -> str:
-        return f"o{node.octave}"
+        return format_octave(node.octave)
 
     def visit_OctaveUpNode(self, node: OctaveUpNode) -> str:
         return ">"
@@ -309,3 +315,11 @@ def write_alda(node: ASTNode) -> str:
         TypeError: If the tree contains a node type the writer cannot render.
     """
     return AldaWriter().write(node)
+
+
+def format_octave(octave: int) -> str:
+    """Alda source that sets ``octave``.
+
+    ``o-1`` scans as a name, so a negative octave uses the attribute form.
+    """
+    return f"o{octave}" if octave >= 0 else f"(octave {octave})"

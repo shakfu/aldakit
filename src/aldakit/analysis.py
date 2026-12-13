@@ -250,6 +250,7 @@ _ERROR_CODES = frozenset(
         "channel-exhaustion",
         "invalid-attribute-value",
         "ambiguous-instance",
+        "shared-midi-channel",
     }
 )
 

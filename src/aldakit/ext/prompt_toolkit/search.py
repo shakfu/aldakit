@@ -16,9 +16,9 @@ from .filters import FilterOrBool, is_searching, to_filter
 from .key_binding.vi_state import InputMode
 
 if TYPE_CHECKING:
-    from prompt_toolkit.layout.controls import (BufferControl,
+    from aldakit.ext.prompt_toolkit.layout.controls import (BufferControl,
                                                 SearchBufferControl)
-    from prompt_toolkit.layout.layout import Layout
+    from aldakit.ext.prompt_toolkit.layout.layout import Layout
 
 __all__ = [
     "SearchDirection",
@@ -89,7 +89,7 @@ def start_search(
     :param buffer_control: Start search for this `BufferControl`. If not given,
         search through the current control.
     """
-    from prompt_toolkit.layout.controls import BufferControl
+    from aldakit.ext.prompt_toolkit.layout.controls import BufferControl
 
     assert buffer_control is None or isinstance(buffer_control, BufferControl)
 
@@ -157,7 +157,7 @@ def do_incremental_search(direction: SearchDirection, count: int = 1) -> None:
     layout = get_app().layout
 
     # Only search if the current control is a `BufferControl`.
-    from prompt_toolkit.layout.controls import BufferControl
+    from aldakit.ext.prompt_toolkit.layout.controls import BufferControl
 
     search_control = layout.current_control
     if not isinstance(search_control, BufferControl):
@@ -190,7 +190,7 @@ def accept_search() -> None:
     search_control = layout.current_control
     target_buffer_control = layout.search_target_buffer_control
 
-    from prompt_toolkit.layout.controls import BufferControl
+    from aldakit.ext.prompt_toolkit.layout.controls import BufferControl
 
     if not isinstance(search_control, BufferControl):
         return

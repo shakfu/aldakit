@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import TextIO
 
-from prompt_toolkit.cursor_shapes import CursorShape
-from prompt_toolkit.data_structures import Size
-from prompt_toolkit.styles import Attrs
+from aldakit.ext.prompt_toolkit.cursor_shapes import CursorShape
+from aldakit.ext.prompt_toolkit.data_structures import Size
+from aldakit.ext.prompt_toolkit.styles import Attrs
 
 from .base import Output
 from .color_depth import ColorDepth

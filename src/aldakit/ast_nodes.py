@@ -277,8 +277,12 @@ class OctaveDownNode(ASTNode):
 # S-expression (Lisp) nodes
 
 
+class LispNode(ASTNode):
+    """Base class for Lisp expression elements, a nested list included."""
+
+
 @dataclass
-class LispListNode(ASTNode):
+class LispListNode(LispNode):
     """A Lisp S-expression (e.g., (tempo 120))."""
 
     elements: list["LispNode"] = field(default_factory=list)
@@ -289,12 +293,6 @@ class LispListNode(ASTNode):
             return "LispListNode()"
         elems = " ".join(e._repr_helper(0) for e in self.elements)
         return f"LispListNode({elems})"
-
-
-class LispNode(ASTNode):
-    """Base class for Lisp expression elements."""
-
-    pass
 
 
 @dataclass

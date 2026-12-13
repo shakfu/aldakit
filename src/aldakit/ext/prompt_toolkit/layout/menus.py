@@ -5,19 +5,19 @@ from itertools import zip_longest
 from typing import TYPE_CHECKING, Callable, Iterable, Sequence, TypeVar, cast
 from weakref import WeakKeyDictionary
 
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.buffer import CompletionState
-from prompt_toolkit.completion import Completion
-from prompt_toolkit.data_structures import Point
-from prompt_toolkit.filters import (Condition, FilterOrBool, has_completions,
+from aldakit.ext.prompt_toolkit.application.current import get_app
+from aldakit.ext.prompt_toolkit.buffer import CompletionState
+from aldakit.ext.prompt_toolkit.completion import Completion
+from aldakit.ext.prompt_toolkit.data_structures import Point
+from aldakit.ext.prompt_toolkit.filters import (Condition, FilterOrBool, has_completions,
                                     is_done, to_filter)
-from prompt_toolkit.formatted_text import (StyleAndTextTuples,
+from aldakit.ext.prompt_toolkit.formatted_text import (StyleAndTextTuples,
                                            fragment_list_width,
                                            to_formatted_text)
-from prompt_toolkit.key_binding.key_processor import KeyPressEvent
-from prompt_toolkit.layout.utils import explode_text_fragments
-from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
-from prompt_toolkit.utils import get_cwidth
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPressEvent
+from aldakit.ext.prompt_toolkit.layout.utils import explode_text_fragments
+from aldakit.ext.prompt_toolkit.mouse_events import MouseEvent, MouseEventType
+from aldakit.ext.prompt_toolkit.utils import get_cwidth
 
 from .containers import ConditionalContainer, HSplit, ScrollOffsets, Window
 from .controls import GetLinePrefixCallable, UIContent, UIControl
@@ -25,7 +25,7 @@ from .dimension import Dimension
 from .margins import ScrollbarMargin
 
 if TYPE_CHECKING:
-    from prompt_toolkit.key_binding.key_bindings import (KeyBindings,
+    from aldakit.ext.prompt_toolkit.key_binding.key_bindings import (KeyBindings,
                                                          NotImplementedOrNone)
 
 
@@ -569,7 +569,7 @@ class MultiColumnCompletionMenuControl(UIControl):
         Expose key bindings that handle the left/right arrow keys when the menu
         is displayed.
         """
-        from prompt_toolkit.key_binding.key_bindings import KeyBindings
+        from aldakit.ext.prompt_toolkit.key_binding.key_bindings import KeyBindings
 
         kb = KeyBindings()
 

@@ -4,8 +4,8 @@ Validator for a regular language.
 
 from __future__ import annotations
 
-from prompt_toolkit.document import Document
-from prompt_toolkit.validation import ValidationError, Validator
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.validation import ValidationError, Validator
 
 from .compiler import _CompiledGrammar
 

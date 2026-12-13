@@ -184,12 +184,27 @@ class TestPlaybackHandle:
         assert backend.stopped
 
 
+def _play_or_skip(score: Score, **kwargs):
+    """Play through a real MIDI port, skipping where none can be opened.
+
+    A failed open used to be ignored, so on a machine without MIDI these
+    tests passed while sending nothing. Linux CI runners have no sequencer,
+    and CoreMIDI occasionally refuses a virtual port mid-run.
+    """
+    try:
+        return score.play(**kwargs)
+    except RuntimeError as error:
+        if "Could not open MIDI port" not in str(error):
+            raise
+        pytest.skip(str(error))
+
+
 class TestRealBackendTiming:
     """End-to-end check that audio does not stop the instant play() returns."""
 
     def test_playback_continues_after_play_returns(self):
         score = Score("piano: (tempo 60) c1 d1 e1")
-        handle = score.play(wait=False)
+        handle = _play_or_skip(score, wait=False)
         try:
             assert handle.is_playing()
             time.sleep(0.25)
@@ -202,7 +217,7 @@ class TestRealBackendTiming:
     def test_blocking_playback_runs_to_completion(self):
         score = Score("piano: (tempo 600) c4")
         start = time.perf_counter()
-        assert score.play() is None
+        assert _play_or_skip(score) is None
         assert time.perf_counter() - start >= 0.05
 
 

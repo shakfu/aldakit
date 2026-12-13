@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from typing import Callable
 
-from prompt_toolkit.document import Document
-from prompt_toolkit.formatted_text.base import StyleAndTextTuples
-from prompt_toolkit.formatted_text.utils import split_lines
-from prompt_toolkit.lexers import Lexer
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.formatted_text.base import StyleAndTextTuples
+from aldakit.ext.prompt_toolkit.formatted_text.utils import split_lines
+from aldakit.ext.prompt_toolkit.lexers import Lexer
 
 from .compiler import _CompiledGrammar
 

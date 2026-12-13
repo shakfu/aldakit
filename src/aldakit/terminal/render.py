@@ -5,8 +5,36 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..constants import REPL_CONTINUATION_PROMPT, REPL_PROMPT
+from ..ext.wcwidth import wcwidth
 from .color import tokenize_alda
 from .editor import EditorState
+
+
+def _cell_width(char: str) -> int:
+    """Terminal columns a character occupies: 2 for CJK and emoji, 0 for combining marks."""
+    return max(0, wcwidth(char))
+
+
+def _columns(text: str) -> int:
+    return sum(_cell_width(char) for char in text)
+
+
+def _wrap(text: str, width: int) -> list[tuple[int, int]]:
+    """Split ``text`` into (start, end) spans of at most ``width`` columns.
+
+    A wide character that would straddle the edge starts the next row, as a
+    terminal places it.
+    """
+    spans: list[tuple[int, int]] = []
+    start = column = 0
+    for index, char in enumerate(text):
+        cells = _cell_width(char)
+        if column + cells > width and index > start:
+            spans.append((start, index))
+            start, column = index, 0
+        column += cells
+    spans.append((start, len(text)))
+    return spans
 
 
 @dataclass(frozen=True)
@@ -21,8 +49,14 @@ _MENU_ITEM = "47;30"
 _MENU_SELECTED = "46;30"
 
 _COLORS = {
-    "note": "36", "rest": "90", "octave": "35", "duration": "34",
-    "attribute": "32", "instrument": "1;35", "barline": "90", "comment": "2;37",
+    "note": "36",
+    "rest": "90",
+    "octave": "35",
+    "duration": "34",
+    "attribute": "32",
+    "instrument": "1;35",
+    "barline": "90",
+    "comment": "2;37",
 }
 
 
@@ -50,7 +84,9 @@ class Renderer:
         self.capabilities = capabilities or TerminalCapabilities()
         self._previous_rows = 0
 
-    def render_lines(self, state: EditorState, prompt: str = REPL_PROMPT) -> list[RenderedLine]:
+    def render_lines(
+        self, state: EditorState, prompt: str = REPL_PROMPT
+    ) -> list[RenderedLine]:
         """Return the physical rows the editor occupies at the current width.
 
         A logical line longer than the terminal is split across rows, because
@@ -62,18 +98,21 @@ class Renderer:
             prefix = prompt if index == 0 else REPL_CONTINUATION_PROMPT
             content = prefix + line
             styled_prefix = prefix + self._styled(line)
-            if len(content) <= width:
+            spans = _wrap(content, width)
+            if len(spans) == 1:
                 rows.append(RenderedLine(content, styled_prefix))
                 continue
             # Wrap on the plain text, then restyle each chunk on its own. The
             # tokenizer is display-only, so per-chunk styling is acceptable and
             # keeps the escape sequences inside the row they belong to.
-            for start in range(0, len(content), width):
-                chunk = content[start:start + width]
+            for start, end in spans:
+                chunk = content[start:end]
                 rows.append(RenderedLine(chunk, self._styled(chunk)))
         return rows
 
-    def cursor_position(self, state: EditorState, prompt: str = REPL_PROMPT) -> tuple[int, int]:
+    def cursor_position(
+        self, state: EditorState, prompt: str = REPL_PROMPT
+    ) -> tuple[int, int]:
         """Return the cursor's (row, column) within the rendered region."""
         return self.position_of(state, state.cursor, prompt)
 
@@ -86,12 +125,18 @@ class Renderer:
         for index, line in enumerate(state.text.split("\n")):
             prefix = prompt if index == 0 else REPL_CONTINUATION_PROMPT
             line_start = _line_offset(state.text, index)
-            length = len(prefix) + len(line)
-            rows_used = max(1, -(-length // width))
+            content = prefix + line
+            spans = _wrap(content, width)
             if line_start <= offset <= line_start + len(line):
-                column = len(prefix) + offset - line_start
-                return row + column // width, column % width
-            row += rows_used
+                target = len(prefix) + offset - line_start
+                for span_row, (start, end) in enumerate(spans):
+                    if target < end or span_row == len(spans) - 1:
+                        break
+                column = _columns(content[start:target])
+                if column >= width:
+                    return row + span_row + 1, 0
+                return row + span_row, column
+            row += len(spans)
         return max(0, row - 1), 0
 
     def render(
@@ -164,12 +209,12 @@ class Renderer:
         result: list[str] = []
         cursor = 0
         for span in spans:
-            result.append(line[cursor:span.start])
+            result.append(line[cursor : span.start])
             code = _COLORS.get(span.style)
             if code:
-                result.append(f"\x1b[{code}m{line[span.start:span.end]}\x1b[0m")
+                result.append(f"\x1b[{code}m{line[span.start : span.end]}\x1b[0m")
             else:
-                result.append(line[span.start:span.end])
+                result.append(line[span.start : span.end])
             cursor = span.end
         result.append(line[cursor:])
         return "".join(result)

@@ -31,18 +31,20 @@ class EditorState:
 
 
 #: Keys that change the buffer, and so need an undo snapshot first.
-_MUTATING_KEYS = frozenset({
-    KeyKind.CHARACTER,
-    KeyKind.CTRL_J,
-    KeyKind.BACKSPACE,
-    KeyKind.DELETE,
-    KeyKind.CTRL_W,
-    KeyKind.CTRL_U,
-    KeyKind.CTRL_K,
-    KeyKind.CTRL_Y,
-    KeyKind.CTRL_T,
-    KeyKind.ALT_D,
-})
+_MUTATING_KEYS = frozenset(
+    {
+        KeyKind.CHARACTER,
+        KeyKind.CTRL_J,
+        KeyKind.BACKSPACE,
+        KeyKind.DELETE,
+        KeyKind.CTRL_W,
+        KeyKind.CTRL_U,
+        KeyKind.CTRL_K,
+        KeyKind.CTRL_Y,
+        KeyKind.CTRL_T,
+        KeyKind.ALT_D,
+    }
+)
 
 
 class LineEditor:
@@ -67,7 +69,7 @@ class LineEditor:
         if coalesce and self._coalescing:
             return
         self._undo.append((self.state.text, self.state.cursor))
-        del self._undo[:-self.max_undo]
+        del self._undo[: -self.max_undo]
         self._coalescing = coalesce
 
     def undo(self) -> None:
@@ -98,12 +100,16 @@ class LineEditor:
         elif kind is KeyKind.BACKSPACE:
             if self.state.cursor:
                 cursor = self.state.cursor
-                self.state.text = self.state.text[:cursor - 1] + self.state.text[cursor:]
+                self.state.text = (
+                    self.state.text[: cursor - 1] + self.state.text[cursor:]
+                )
                 self.state.cursor -= 1
         elif kind is KeyKind.DELETE:
             cursor = self.state.cursor
             if cursor < len(self.state.text):
-                self.state.text = self.state.text[:cursor] + self.state.text[cursor + 1:]
+                self.state.text = (
+                    self.state.text[:cursor] + self.state.text[cursor + 1 :]
+                )
         elif kind is KeyKind.ARROW_LEFT:
             self.state.cursor = max(0, self.state.cursor - 1)
         elif kind is KeyKind.ARROW_RIGHT:
@@ -148,7 +154,10 @@ class LineEditor:
             if not self.state.text:
                 return EditAction(EditActionKind.EXIT)
             if self.state.cursor < len(self.state.text):
-                self.state.text = self.state.text[:self.state.cursor] + self.state.text[self.state.cursor + 1:]
+                self.state.text = (
+                    self.state.text[: self.state.cursor]
+                    + self.state.text[self.state.cursor + 1 :]
+                )
         return EditAction(EditActionKind.CONTINUE)
 
     def clear(self) -> None:
@@ -250,9 +259,7 @@ class LineEditor:
                 return
             left = cursor - 1
             cursor += 1
-        self.state.text = (
-            text[:left] + text[left + 1] + text[left] + text[left + 2:]
-        )
+        self.state.text = text[:left] + text[left + 1] + text[left] + text[left + 2 :]
         self.state.cursor = min(cursor, len(self.state.text))
 
     def _delete_previous_word(self) -> None:

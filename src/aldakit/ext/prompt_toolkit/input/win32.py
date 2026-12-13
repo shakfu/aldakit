@@ -20,12 +20,12 @@ from ctypes import Array, byref, pointer
 from ctypes.wintypes import DWORD, HANDLE
 from typing import Callable, ContextManager, Iterable, Iterator, TextIO
 
-from prompt_toolkit.eventloop import run_in_executor_with_context
-from prompt_toolkit.eventloop.win32 import create_win32_event, wait_for_handles
-from prompt_toolkit.key_binding.key_processor import KeyPress
-from prompt_toolkit.keys import Keys
-from prompt_toolkit.mouse_events import MouseButton, MouseEventType
-from prompt_toolkit.win32_types import (INPUT_RECORD, KEY_EVENT_RECORD,
+from aldakit.ext.prompt_toolkit.eventloop import run_in_executor_with_context
+from aldakit.ext.prompt_toolkit.eventloop.win32 import create_win32_event, wait_for_handles
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPress
+from aldakit.ext.prompt_toolkit.keys import Keys
+from aldakit.ext.prompt_toolkit.mouse_events import MouseButton, MouseEventType
+from aldakit.ext.prompt_toolkit.win32_types import (INPUT_RECORD, KEY_EVENT_RECORD,
                                         MOUSE_EVENT_RECORD, STD_INPUT_HANDLE,
                                         EventTypes)
 

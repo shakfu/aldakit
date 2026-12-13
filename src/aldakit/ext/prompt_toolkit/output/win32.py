@@ -10,11 +10,11 @@ from ctypes import (ArgumentError, byref, c_char, c_long, c_uint, c_ulong,
 from ctypes.wintypes import DWORD, HANDLE
 from typing import Callable, TextIO, TypeVar
 
-from prompt_toolkit.cursor_shapes import CursorShape
-from prompt_toolkit.data_structures import Size
-from prompt_toolkit.styles import ANSI_COLOR_NAMES, Attrs
-from prompt_toolkit.utils import get_cwidth
-from prompt_toolkit.win32_types import (CONSOLE_SCREEN_BUFFER_INFO, COORD,
+from aldakit.ext.prompt_toolkit.cursor_shapes import CursorShape
+from aldakit.ext.prompt_toolkit.data_structures import Size
+from aldakit.ext.prompt_toolkit.styles import ANSI_COLOR_NAMES, Attrs
+from aldakit.ext.prompt_toolkit.utils import get_cwidth
+from aldakit.ext.prompt_toolkit.win32_types import (CONSOLE_SCREEN_BUFFER_INFO, COORD,
                                         SMALL_RECT, STD_INPUT_HANDLE,
                                         STD_OUTPUT_HANDLE)
 

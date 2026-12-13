@@ -28,8 +28,13 @@ class Completion:
 COMMAND_NAMES = REPL_COMMAND_NAMES
 PATH_COMMANDS = frozenset(REPL_PATH_COMMANDS)
 ATTRIBUTES = (
-    "(tempo ", "(volume ", "(quant ", "(key-sig ", "(pan ",
-    "(panning ", "(track-vol ",
+    "(tempo ",
+    "(volume ",
+    "(quant ",
+    "(key-sig ",
+    "(pan ",
+    "(panning ",
+    "(track-vol ",
 )
 
 
@@ -77,11 +82,19 @@ class ReplCompleter:
             )
         return result
 
-    def _complete_command(self, text: str, cursor: int, stripped: str) -> list[Completion]:
+    def _complete_command(
+        self, text: str, cursor: int, stripped: str
+    ) -> list[Completion]:
         body = stripped[1:]
         offset = cursor - len(stripped)
         if " " not in body:
-            return [Completion(name + (" " if name in PATH_COMMANDS else ""), offset + 1, cursor) for name in COMMAND_NAMES if name.startswith(body)]
+            return [
+                Completion(
+                    name + (" " if name in PATH_COMMANDS else ""), offset + 1, cursor
+                )
+                for name in COMMAND_NAMES
+                if name.startswith(body)
+            ]
         command, _, argument = body.partition(" ")
         if command not in PATH_COMMANDS:
             return []
@@ -90,8 +103,8 @@ class ReplCompleter:
         # Split on what the user typed rather than on the expanded path, so a
         # "~/" or relative prefix is preserved in the replacement.
         separator = max(argument.rfind("/"), argument.rfind(os.sep))
-        typed_directory = argument[:separator + 1] if separator >= 0 else ""
-        prefix = argument[separator + 1:]
+        typed_directory = argument[: separator + 1] if separator >= 0 else ""
+        prefix = argument[separator + 1 :]
         if not typed_directory and prefix.startswith("~"):
             # A home-relative path with no separator yet; there is nothing
             # meaningful to list until the user types one.
@@ -107,11 +120,23 @@ class ReplCompleter:
         for candidate in candidates:
             if not candidate.name.startswith(prefix) or candidate.name.startswith("."):
                 continue
-            if command in ("load", "play") and candidate.is_file() and candidate.suffix.lower() != ".alda":
+            if (
+                command in ("load", "play")
+                and candidate.is_file()
+                and candidate.suffix.lower() != ".alda"
+            ):
                 continue
-            if command == "save" and candidate.is_file() and candidate.suffix.lower() not in (".alda", ".mid", ".midi"):
+            if (
+                command == "save"
+                and candidate.is_file()
+                and candidate.suffix.lower() not in (".alda", ".mid", ".midi")
+            ):
                 continue
-            replacement = typed_directory + candidate.name + (trailing if candidate.is_dir() else "")
+            replacement = (
+                typed_directory
+                + candidate.name
+                + (trailing if candidate.is_dir() else "")
+            )
             result.append(Completion(replacement, start, cursor, candidate.name))
         return result
 
@@ -211,7 +236,7 @@ class CompletionMenu:
             max(0, self.index - self.max_visible // 2),
             len(labels) - self.max_visible,
         )
-        return labels[start:start + self.max_visible], self.index - start
+        return labels[start : start + self.max_visible], self.index - start
 
     def _preview(self, editor) -> None:
         origin = self._origin

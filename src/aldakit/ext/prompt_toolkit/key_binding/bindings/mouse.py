@@ -3,16 +3,16 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from prompt_toolkit.data_structures import Point
-from prompt_toolkit.key_binding.key_processor import KeyPress, KeyPressEvent
-from prompt_toolkit.keys import Keys
-from prompt_toolkit.mouse_events import (MouseButton, MouseEvent,
+from aldakit.ext.prompt_toolkit.data_structures import Point
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPress, KeyPressEvent
+from aldakit.ext.prompt_toolkit.keys import Keys
+from aldakit.ext.prompt_toolkit.mouse_events import (MouseButton, MouseEvent,
                                          MouseEventType, MouseModifier)
 
 from ..key_bindings import KeyBindings
 
 if TYPE_CHECKING:
-    from prompt_toolkit.key_binding.key_bindings import NotImplementedOrNone
+    from aldakit.ext.prompt_toolkit.key_binding.key_bindings import NotImplementedOrNone
 
 __all__ = [
     "load_mouse_bindings",
@@ -254,7 +254,7 @@ def load_mouse_bindings() -> KeyBindings:
         if event.app.renderer.height_is_known and mouse_event_type is not None:
             # Take region above the layout into account. The reported
             # coordinates are absolute to the visible part of the terminal.
-            from prompt_toolkit.renderer import HeightIsUnknownError
+            from aldakit.ext.prompt_toolkit.renderer import HeightIsUnknownError
 
             try:
                 y -= event.app.renderer.rows_above_layout
@@ -313,8 +313,8 @@ def load_mouse_bindings() -> KeyBindings:
             # Make coordinates absolute to the visible part of the terminal.
             output = event.app.renderer.output
 
-            from prompt_toolkit.output.win32 import Win32Output
-            from prompt_toolkit.output.windows10 import Windows10_Output
+            from aldakit.ext.prompt_toolkit.output.win32 import Win32Output
+            from aldakit.ext.prompt_toolkit.output.windows10 import Windows10_Output
 
             if isinstance(output, (Win32Output, Windows10_Output)):
                 screen_buffer_info = output.get_win32_screen_buffer_info()

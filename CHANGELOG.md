@@ -6,19 +6,125 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0]
+
 ### Changed
 
-- **Only `cp312-abi3` wheels are released, and Python 3.12 is the minimum.** One wheel per platform replaces five per-version wheels and covers every later CPython. nanobind's stable ABI requires 3.12. Dropping 3.10 and 3.11 was chosen over shipping non-abi3 wheels for them. The CI test matrix now spans 3.12 to 3.14.
+- **Only `cp312-abi3` wheels are released, and Python 3.12 is the minimum.** One wheel per platform replaces five per-version wheels and covers every later CPython. nanobind's stable ABI requires 3.12. Dropping 3.10 and 3.11 was chosen over shipping non-abi3 wheels for them. The CI test matrix runs 3.12 and 3.15 on every platform, and 3.13 on Linux.
 
-- **An abi3 build fails if CMake cannot find the limited API.** It was optional. When it was missing, nanobind fell back to a per-version extension, and scikit-build-core still tagged the wheel abi3. CI also fails on any wheel not tagged `cp312-abi3`. cibuildwheel runs `abi3audit --strict` and tests the cp312 wheel on 3.13 and 3.14.
+- **An abi3 build fails if CMake cannot find the limited API.** It was optional. When it was missing, nanobind fell back to a per-version extension, and scikit-build-core still tagged the wheel abi3. CI also fails on any wheel not tagged `cp312-abi3`. cibuildwheel runs `abi3audit --strict` and tests the cp312 wheel on 3.13, 3.14 and 3.15.
 
 ### Added
 
-- **Tested to work on python3.15** All tests pass without issue
+- **Python 3.15 support.** The cp312 abi3 wheel is tested on 3.15 by cibuildwheel, `make wheel-test` and the CI test matrix. The full test suite passes on 3.15.3 against the wheel. Free-threaded builds (`cp315t`) cannot load abi3 wheels, so they are not supported.
 
-- **`make abi3audit` and `make wheel-test`** check the current version's abi3 wheel in `dist/`. The first audits it for non-stable-ABI symbols. The second imports it on 3.12, 3.13 and 3.14. `make release` runs both.
+- **`make abi3audit` and `make wheel-test`** check the current version's abi3 wheel in `dist/`. The first audits it for non-stable-ABI symbols. The second imports it on 3.12 through 3.15. `make release` runs both.
+
+- **Wheels carry the licences of bundled code.** The compiled libremidi, TinySoundFont, miniaudio and nanobind, and the vendored prompt_toolkit and wcwidth, were shipped without their notices, which their BSD and MIT licences require. `license` is now an SPDX expression covering them.
 
 ### Fixed
+
+- **Alternate endings after a nested repeat.** An inner repeat reset the repetition number to 1 instead of restoring the outer one. In `[[c d]*2 e'1 f'2]*2`, the second pass played `e` instead of `f`.
+
+- **Variables resolve their references when defined, as Alda does** ([`variable.go`](https://github.com/alda-lang/alda/blob/release-2.4.7/client/model/variable.go)). References used to resolve at use. `x = x x` recursed until `RecursionError`; it now doubles the earlier `x`. A reference to an undefined variable inside a definition is reported at the definition and dropped.
+
+- **Malformed input raises `AldaParseError` with a position, not a Python exception.** The cases were:
+  - a zero note length such as `c0` (`ZeroDivisionError`, and `--parse-only` accepted it)
+  - a string or alias ending in a backslash (`IndexError`)
+  - a malformed `'` range such as `'1-` or `'1,` (`ValueError`)
+  - `(key-sig 'c)` (`AttributeError`), which is now ignored like other unreadable key signatures
+
+  The REPL also reports any error from one line and keeps the session.
+
+- **Scores that expand past 3,000,000 nodes raise `AldaGenerationError`, even when not strict.** `[c]*100000000`, or 25 variables each doubling the last, ran without end. The CLI and REPL report it as an error.
+
+- **Generation was quadratic in note count.** Channel conflict detection copied the rest of the list for every run. 200,000 notes took 112 s and now take under 1 s.
+
+- **Zero-length notes are not written to MIDI files.** Note-offs sort before note-ons at the same tick, so a `(quant 0)` or `0ms` note sounded to the end of the track.
+
+- **Negative octaves are written as `(octave -1)`.** `o-1` scans as a variable name, so the serializer and compose `to_alda()` output played octave -1 notes as octave 4.
+
+- **`read_midi_file` handles more valid and hostile files.**
+  - A meta or SysEx event over 255 bytes no longer fails with `ValueError`.
+  - A tempo of 0 or a time division of 0 raises `MidiParseError`, not `ZeroDivisionError`.
+  - Converting a tick to seconds walked every earlier tempo change. A 420 KB file with 20,000 tempo changes took 72 s and now takes 0.3 s.
+
+- **MIDI import keeps pitches and timing.** `midi_to_ast` had four defects:
+  - Chord members took the first member's octave.
+  - Every note was placed using the first tempo, while later tempo changes were still emitted.
+  - Lengths over 6 beats were clamped to a dotted whole note, shifting all later notes.
+  - An overlapping note was delayed until the previous one ended.
+
+  Lengths are now tied, and overlapping notes go into separate voices. A tempo change inside a note still takes effect when the note ends.
+
+- **The audio player's cost no longer grows with score length.** It checked every scheduled event on every sample, so real-time playback broke up past about 5,000 notes; 10,000 notes took 2.1 s per second of audio. Events are now sorted when playback starts, and the same render takes 0.01 s per second of audio. `render_pcm16` releases the GIL while rendering. `TsfBackend.play()` stops the current sequence first. Its docstring promised this, but notes from the previous sequence kept sounding.
+
+- **The vendored prompt_toolkit no longer changes `sys.path`.** Importing `aldakit.repl` put `aldakit/ext` first on `sys.path`, so a later `import prompt_toolkit` anywhere in the process, IPython's included, got aldakit's copy. The copy's imports now name `aldakit.ext.prompt_toolkit`, as pip vendors its dependencies.
+
+- **A Linux build without ALSA fails.** libremidi treats ALSA as optional, and the cibuildwheel install step ended in `|| true`. A failed header install would have built a Linux wheel with no MIDI output.
+
+- **Failures to open a MIDI port are raised.** libremidi's error was discarded, so playback reported success and sent nothing. `aldakit repl --port NoSuch` now prints an error instead of a traceback. Opening a port's error text also no longer reads freed memory.
+
+- **The audio player validates input and stops its device.**
+  - Out-of-range channels, keys, programs and controllers, and non-finite times, raise `ValueError`. A negative channel indexed before TinySoundFont's channel array.
+  - The output device stopped only on an explicit `stop()`. After playback ended by itself it kept rendering silence.
+  - `TsfBackend.play()` raises if no output device starts. It used to return as if playing.
+
+- **Stopping one of several concurrent playbacks ends its notes.** It sent no note-offs, and all-notes-off would cut the other slots. Two simultaneous `play()` calls could also claim the same slot.
+
+- **Ctrl+C during playback stops it and keeps the REPL.** The stdlib frontend ran entries in raw mode, where Ctrl+C is a byte read only after playback. The prompt_toolkit frontend exited the session.
+
+- **MIDI file tempos under 3.58 BPM and tick rounding.** The 3-byte tempo field overflowed, so `(tempo 1)` played at 6.2 BPM. Such tempos are clamped, and ticks are computed from the clamped value, so timing in seconds is kept. Times are rounded to ticks, not truncated, which removes a one-tick jitter.
+
+- **Compose transforms follow what plays.**
+  - `transpose` and `invert` read a note without an octave as octave 4 instead of the octave the notes before it set.
+  - They and `augment`/`diminish` skipped repeats, crams, voices and variables, dropped chord dots and `Seq.metadata`, and ignored dotted notes without a length.
+  - `augment` floored: a whole note doubled stayed a whole note. Lengths now scale exactly, using dots where needed, or raise `ValueError`.
+
+- **Compose `to_alda()` matches the compose objects.** It truncated `500.7ms` to `500ms`, wrote `1e-05s` (read as three tokens), dropped the dots of later chord members, and ran a variable definition into the events after it.
+
+- **`midi.transform.shift` and `trim` keep instrument, controllers and tempo.** Changes before the cut were dropped, so a trimmed violin at 60 BPM played as piano at 120. The last change of each kind is now kept at time 0.
+
+- **REPL history survives concurrent sessions and unwritable files.** Saving rewrote the file from memory, dropping other sessions' entries, and replaced a symlinked file with a regular one. A failed save raised from a `finally` block and could hide the original error.
+
+- **Malformed config files are reported with their path.** A file without `[aldakit]` raised `MissingSectionHeaderError`, which every command let through as a traceback. A tempo of 0 or less is refused.
+
+- **Malformed attribute arguments are reported.** They were dropped or misread with no diagnostic, against the policy in `docs/dev/alda-deviations.md` (D2). Each now gives `invalid-attribute-value` and is skipped:
+  - a missing or non-numeric argument: `(tempo "x")`, `(vol)`;
+  - extra arguments: `(tempo 60 90)`, and `(vol 1e3)`, which scans as `1` and `e3`;
+  - a non-integer octave, transposition or MIDI channel: `(octave 1.5)` acted as 1;
+  - an unreadable key signature. `"z major"` was ignored, `"f+ minor"` read as a lone F sharp, and `'(e flat b)` dropped the `b`.
+
+- **Key signature strings take key names and double accidentals.** `(key-sig "f+ minor")` gives F sharp minor. `"f++"` and `'(f (sharp sharp))` are double sharps; they gave one sharp.
+
+- **Invalid repetition ranges are syntax errors.** `c'0` and the reversed `c'3-1` were accepted and never played.
+
+- **Parts with different instruments sounding at once on one `(midi-channel N)` are reported** as `shared-midi-channel`. Each note's program change cut off the other part's instrument. Parts that take turns on a channel are not reported, because the program is re-sent at each change of hands.
+
+- **CLI file errors print a message, not a traceback.** This covers a directory or non-UTF-8 file as input, and `-o` into a missing directory. "Saved to" now goes to stderr with the other status lines.
+
+- **The REPL's `:tempo` applies to an entry that declares a part.** The prefix `(tempo N)` created an implicit part, so `piano: c` played at 120 BPM whatever the setting. The prefix is now `(tempo! N)`. `:save` records a `(tempo! N)` line where the tempo changed, so the saved score plays as heard.
+
+- **`drunk_walk` no longer drifts down, and `bias` works.** Steps were floored, a mean of -0.22 semitones per step, and `bias` below `1/max_step` truncated to 0. `bias` now moves the most likely step. `min_pitch == max_pitch` raised `ZeroDivisionError`. `rest_probability` kept a note's length but dropped its dots.
+
+- **SoundFont downloads are atomic.** The partial file is written beside the target and renamed into place. A Ctrl+C left up to 148 MB in the system temp directory, and an interrupted move could leave a truncated file that later runs trusted.
+
+- **Exiting during playback ends sounding notes.** Slot threads are daemons, so exit killed them before their note-offs.
+
+- **MIDI file reading:**
+  - A re-struck pitch lost its first note. Note-offs now close notes first in, first out, so the on-on-off-off overlaps aldakit and Alda write read back exactly.
+  - Data bytes over 127 raise `MidiParseError`; they gave pitches such as 200.
+  - Format 2 files raise `MidiParseError`. Their independent sequences were merged as if simultaneous.
+
+- **On macOS, MIDI ports share one CoreMIDI client per process.** Each port created and disposed its own. CoreMIDI can refuse new clients, and libremidi reports this as "Transport endpoint is not connected". One client per process is Apple's guidance. The refusal could not be reproduced on demand, so this reduces client churn rather than proving a fix.
+
+- **The terminal REPL measures display columns.** CJK and emoji take two columns, so wrapping and the cursor were misplaced.
+
+- **`midi.transform.swing` docs.** The docstring swapped 0.33 and 0.5, and called a quarter-note grid a half note.
+
+- **The prerelease CI job fails if the version's tag exists.** It force-moved the tag, which could silently retarget a published release.
+
+- **`make clean` removes per-version extension builds from `src/aldakit`.** They sort before `.abi3.so`, so under `PYTHONPATH=src` a stale build loaded.
 
 - **`make release` builds macOS wheels for macOS 11.** It did not set `MACOSX_DEPLOYMENT_TARGET`, so a local wheel took the build host's version. Built on macOS 26, it was tagged `macosx_26_0` and refused by pip on any earlier macOS. CI already set the variable.
 

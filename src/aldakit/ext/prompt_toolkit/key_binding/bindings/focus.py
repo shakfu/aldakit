@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from prompt_toolkit.key_binding.key_processor import KeyPressEvent
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPressEvent
 
 __all__ = [
     "focus_next",

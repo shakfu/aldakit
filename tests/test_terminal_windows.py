@@ -91,9 +91,9 @@ class TestConsoleModes:
     def test_an_older_console_falls_back_to_plain_raw_mode(self):
         """A console that rejects VT input still gets raw mode."""
         kernel32 = FakeKernel32()
-        rejected = (0x1F7 & ~(
-            ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT
-        )) | ENABLE_VIRTUAL_TERMINAL_INPUT
+        rejected = (
+            0x1F7 & ~(ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)
+        ) | ENABLE_VIRTUAL_TERMINAL_INPUT
         kernel32.reject = {rejected}
         modes = ConsoleModes(kernel32)
         modes.apply()
@@ -133,9 +133,7 @@ class TestConsoleModes:
         with pytest.raises(ConsoleUnavailable):
             ConsoleModes(kernel32=None).apply()
 
-    def test_an_explicit_no_kernel32_is_not_replaced_by_the_real_api(
-        self, monkeypatch
-    ):
+    def test_an_explicit_no_kernel32_is_not_replaced_by_the_real_api(self, monkeypatch):
         """None means absent, on Windows as much as anywhere else."""
         monkeypatch.setattr(windows, "load_kernel32", lambda: FakeKernel32())
         assert ConsoleModes(kernel32=None).kernel32 is None

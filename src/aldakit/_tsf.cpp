@@ -25,10 +25,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace nb = nanobind;
@@ -43,8 +45,6 @@ struct ScheduledNote {
     float velocity;    // 0.0 - 1.0
     double start_time; // seconds
     double end_time;   // seconds
-    bool started;
-    bool stopped;
 };
 
 /**
@@ -54,7 +54,6 @@ struct ScheduledProgram {
     int channel;
     int program;
     double time;
-    bool applied;
 };
 
 /**
@@ -65,7 +64,15 @@ struct ScheduledControl {
     int control;
     int value;
     double time;
-    bool applied;
+};
+
+/**
+ * One note's start or end, in the order the synthesis loop applies them.
+ */
+struct NoteEvent {
+    double time;
+    size_t note; // index into scheduled_notes_
+    bool on;
 };
 
 /**
@@ -86,6 +93,7 @@ public:
         , device_initialized_(false)
         , playing_(false)
         , current_time_(0.0)
+        , max_end_time_(0.0)
         , global_gain_(1.0f)
         , last_peak_(0.0f)
     {
@@ -172,12 +180,14 @@ public:
      */
     void schedule_program(int channel, int program, double time)
     {
+        check_channel(channel);
+        check_data("program", program);
+        check_time("time", time);
         std::lock_guard<std::mutex> lock(mutex_);
         ScheduledProgram pc;
         pc.channel = channel;
         pc.program = program;
         pc.time = time;
-        pc.applied = false;
         scheduled_programs_.push_back(pc);
     }
 
@@ -186,22 +196,30 @@ public:
      */
     void schedule_control(int channel, int control, int value, double time)
     {
+        check_channel(channel);
+        check_data("control", control);
+        check_data("value", value);
+        check_time("time", time);
         std::lock_guard<std::mutex> lock(mutex_);
         ScheduledControl cc;
         cc.channel = channel;
         cc.control = control;
         cc.value = value;
         cc.time = time;
-        cc.applied = false;
         scheduled_controls_.push_back(cc);
     }
 
     /**
-     * Schedule a note.
+     * Schedule a note. Scheduled events take effect at the next play() or
+     * render_pcm16(), which sort them.
      */
     void schedule_note(int channel, int key, float velocity, double start_time,
                        double duration)
     {
+        check_channel(channel);
+        check_data("key", key);
+        check_time("start_time", start_time);
+        check_time("duration", duration);
         std::lock_guard<std::mutex> lock(mutex_);
         ScheduledNote note;
         note.channel = channel;
@@ -209,9 +227,8 @@ public:
         note.velocity = std::max(0.0f, std::min(1.0f, velocity));
         note.start_time = start_time;
         note.end_time = start_time + duration;
-        note.started = false;
-        note.stopped = false;
         scheduled_notes_.push_back(note);
+        max_end_time_ = std::max(max_end_time_, note.end_time);
     }
 
     /**
@@ -223,22 +240,15 @@ public:
         scheduled_notes_.clear();
         scheduled_programs_.clear();
         scheduled_controls_.clear();
+        note_events_.clear();
         current_time_ = 0.0;
+        max_end_time_ = 0.0;
     }
 
     /**
      * Get the total duration of scheduled notes.
      */
-    double duration() const
-    {
-        if (scheduled_notes_.empty())
-            return 0.0;
-        double max_end = 0.0;
-        for (const auto& note : scheduled_notes_) {
-            max_end = std::max(max_end, note.end_time);
-        }
-        return max_end;
-    }
+    double duration() const { return max_end_time_; }
 
     /**
      * Start playback.
@@ -288,7 +298,8 @@ public:
      */
     void stop()
     {
-        if (playing_ && device_initialized_) {
+        // Also after playback ended by itself: the device is still started.
+        if (device_initialized_ && ma_device_is_started(&device_)) {
             ma_device_stop(&device_);
         }
         playing_ = false;
@@ -302,7 +313,16 @@ public:
     /**
      * Check if currently playing.
      */
-    bool is_playing() const { return playing_; }
+    bool is_playing()
+    {
+        // Playback ends inside the audio callback, which cannot stop its own
+        // device. Stop it here, so a finished player does not keep the
+        // output stream open rendering silence.
+        if (!playing_ && device_initialized_ && ma_device_is_started(&device_)) {
+            ma_device_stop(&device_);
+        }
+        return playing_;
+    }
 
     /**
      * Get current playback time.
@@ -343,8 +363,21 @@ public:
      */
     nb::bytes render_pcm16(double tail_seconds)
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<int16_t> pcm;
+        {
+            // Release the GIL before taking the mutex: a Python thread that
+            // holds the GIL may be waiting on the mutex.
+            nb::gil_scoped_release release;
+            std::lock_guard<std::mutex> lock(mutex_);
+            render_pcm16_locked(tail_seconds, pcm);
+        }
+        return nb::bytes(reinterpret_cast<const char*>(pcm.data()),
+                         pcm.size() * sizeof(int16_t));
+    }
 
+private:
+    void render_pcm16_locked(double tail_seconds, std::vector<int16_t>& pcm)
+    {
         if (!tsf_) {
             throw std::runtime_error("No SoundFont loaded");
         }
@@ -352,6 +385,7 @@ public:
             throw std::runtime_error("Cannot render while playing");
         }
 
+        check_time("tail_seconds", std::max(0.0, tail_seconds));
         rewind();
         last_peak_ = 0.0f;
 
@@ -360,7 +394,6 @@ public:
             total * static_cast<double>(SAMPLE_RATE) + 0.5);
 
         std::vector<float> block(static_cast<size_t>(RENDER_BLOCK_FRAMES) * 2);
-        std::vector<int16_t> pcm;
         pcm.reserve(total_frames * 2);
 
         for (size_t done = 0; done < total_frames;) {
@@ -380,12 +413,37 @@ public:
         }
 
         rewind();
-
-        return nb::bytes(reinterpret_cast<const char*>(pcm.data()),
-                         pcm.size() * sizeof(int16_t));
     }
 
-private:
+    // Out-of-range values reach TinySoundFont unchecked: a negative channel
+    // indexes before its channel array. invalid_argument becomes ValueError.
+    static void check_channel(int channel)
+    {
+        if (channel < 0 || channel > 15) {
+            throw std::invalid_argument(
+                "channel must be 0-15, not " + std::to_string(channel));
+        }
+    }
+
+    static void check_data(const char* name, int value)
+    {
+        if (value < 0 || value > 127) {
+            throw std::invalid_argument(std::string(name)
+                                        + " must be 0-127, not "
+                                        + std::to_string(value));
+        }
+    }
+
+    // Times are seconds and become frame counts, so they must be finite.
+    // A day bounds the size of a render.
+    static void check_time(const char* name, double seconds)
+    {
+        if (!std::isfinite(seconds) || seconds < 0.0 || seconds > 86400.0) {
+            throw std::invalid_argument(std::string(name)
+                                        + " must be between 0 and 86400 seconds");
+        }
+    }
+
     static void audio_callback(ma_device* device, void* output,
                                const void* /* input */, ma_uint32 frame_count)
     {
@@ -419,16 +477,34 @@ private:
     void rewind()
     {
         current_time_ = 0.0;
-        for (auto& note : scheduled_notes_) {
-            note.started = false;
-            note.stopped = false;
+        next_program_ = next_control_ = next_note_event_ = 0;
+
+        // Sorted once here so each sample looks only at the next due event.
+        // Scanning every event per sample made synthesis O(events) per
+        // sample, and real-time playback failed past about 5,000 notes.
+        auto by_time = [](const auto& a, const auto& b) {
+            return a.time < b.time;
+        };
+        std::stable_sort(scheduled_programs_.begin(),
+                         scheduled_programs_.end(), by_time);
+        std::stable_sort(scheduled_controls_.begin(),
+                         scheduled_controls_.end(), by_time);
+        note_events_.clear();
+        note_events_.reserve(scheduled_notes_.size() * 2);
+        for (size_t i = 0; i < scheduled_notes_.size(); ++i) {
+            note_events_.push_back({scheduled_notes_[i].start_time, i, true});
+            note_events_.push_back({scheduled_notes_[i].end_time, i, false});
         }
-        for (auto& pc : scheduled_programs_) {
-            pc.applied = false;
-        }
-        for (auto& cc : scheduled_controls_) {
-            cc.applied = false;
-        }
+        // At one time, schedule order, and a note's start before its end.
+        std::stable_sort(note_events_.begin(), note_events_.end(),
+                         [](const NoteEvent& a, const NoteEvent& b) {
+                             if (a.time != b.time)
+                                 return a.time < b.time;
+                             if (a.note != b.note)
+                                 return a.note < b.note;
+                             return a.on && !b.on;
+                         });
+
         if (!tsf_)
             return;
         tsf_reset(tsf_);
@@ -446,22 +522,13 @@ private:
             return;
         }
 
-        const double seq_duration = duration();
-
         render_frames(output, frame_count);
 
-        // Check if playback is complete
-        if (scheduled_notes_.empty()) {
-            // No notes scheduled - stop immediately
+        // Complete once every note has ended and the tail has elapsed.
+        if (scheduled_notes_.empty()
+            || (next_note_event_ == note_events_.size()
+                && current_time_ > duration() + TAIL_SECONDS)) {
             playing_ = false;
-        } else if (current_time_ > seq_duration + TAIL_SECONDS) {
-            // All notes done + tail time elapsed
-            bool all_stopped = std::all_of(
-                scheduled_notes_.begin(), scheduled_notes_.end(),
-                [](const ScheduledNote& n) { return n.stopped; });
-            if (all_stopped) {
-                playing_ = false;
-            }
         }
     }
 
@@ -477,37 +544,33 @@ private:
         const double time_per_sample = 1.0 / static_cast<double>(SAMPLE_RATE);
 
         for (ma_uint32 i = 0; i < frame_count; ++i) {
-            // Apply program changes
-            for (auto& pc : scheduled_programs_) {
-                if (!pc.applied && current_time_ >= pc.time) {
-                    if (pc.channel != DRUM_CHANNEL) {
-                        tsf_channel_set_presetindex(tsf_, pc.channel,
-                                                    pc.program);
-                    }
-                    pc.applied = true;
+            // Program changes, then control changes, then notes, as each
+            // comes due.
+            for (; next_program_ < scheduled_programs_.size()
+                   && current_time_ >= scheduled_programs_[next_program_].time;
+                 ++next_program_) {
+                const auto& pc = scheduled_programs_[next_program_];
+                if (pc.channel != DRUM_CHANNEL) {
+                    tsf_channel_set_presetindex(tsf_, pc.channel, pc.program);
                 }
             }
-
-            // Apply control changes
-            for (auto& cc : scheduled_controls_) {
-                if (!cc.applied && current_time_ >= cc.time) {
-                    tsf_channel_midi_control(tsf_, cc.channel, cc.control,
-                                             cc.value);
-                    cc.applied = true;
-                }
+            for (; next_control_ < scheduled_controls_.size()
+                   && current_time_ >= scheduled_controls_[next_control_].time;
+                 ++next_control_) {
+                const auto& cc = scheduled_controls_[next_control_];
+                tsf_channel_midi_control(tsf_, cc.channel, cc.control,
+                                         cc.value);
             }
-
-            // Process note events
-            for (auto& note : scheduled_notes_) {
-                if (!note.started && current_time_ >= note.start_time) {
+            for (; next_note_event_ < note_events_.size()
+                   && current_time_ >= note_events_[next_note_event_].time;
+                 ++next_note_event_) {
+                const auto& event = note_events_[next_note_event_];
+                const auto& note = scheduled_notes_[event.note];
+                if (event.on) {
                     tsf_channel_note_on(tsf_, note.channel, note.key,
                                         note.velocity);
-                    note.started = true;
-                }
-                if (!note.stopped && note.started
-                    && current_time_ >= note.end_time) {
+                } else {
                     tsf_channel_note_off(tsf_, note.channel, note.key);
-                    note.stopped = true;
                 }
             }
 
@@ -522,12 +585,17 @@ private:
     bool device_initialized_;
     std::atomic<bool> playing_;
     double current_time_;
+    double max_end_time_;
     float global_gain_;
     float last_peak_;
 
     std::vector<ScheduledNote> scheduled_notes_;
     std::vector<ScheduledProgram> scheduled_programs_;
     std::vector<ScheduledControl> scheduled_controls_;
+    std::vector<NoteEvent> note_events_; // built by rewind()
+    size_t next_program_ = 0;
+    size_t next_control_ = 0;
+    size_t next_note_event_ = 0;
     mutable std::mutex mutex_;
 };
 

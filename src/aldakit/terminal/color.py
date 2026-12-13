@@ -40,10 +40,12 @@ def tokenize_alda(line: str) -> list[Span]:
                 end += 1
             spans.append(Span(index, end, "note"))
             duration = end
-            while duration < len(line) and (line[duration].isdigit() or line[duration] == "."):
+            while duration < len(line) and (
+                line[duration].isdigit() or line[duration] == "."
+            ):
                 duration += 1
             if duration > end:
-                if line[duration:duration + 2] == "ms":
+                if line[duration : duration + 2] == "ms":
                     duration += 2
                 elif duration < len(line) and line[duration] == "s":
                     duration += 1

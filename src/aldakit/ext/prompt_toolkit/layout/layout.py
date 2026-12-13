@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Generator, Iterable, Union
 
-from prompt_toolkit.buffer import Buffer
+from aldakit.ext.prompt_toolkit.buffer import Buffer
 
 from .containers import (AnyContainer, ConditionalContainer, Container, Window,
                          to_container)

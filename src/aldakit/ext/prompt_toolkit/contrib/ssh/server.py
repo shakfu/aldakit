@@ -10,10 +10,10 @@ from asyncio import get_running_loop
 from typing import Any, Callable, Coroutine, TextIO, cast
 
 import asyncssh
-from prompt_toolkit.application.current import AppSession, create_app_session
-from prompt_toolkit.data_structures import Size
-from prompt_toolkit.input import PipeInput, create_pipe_input
-from prompt_toolkit.output.vt100 import Vt100_Output
+from aldakit.ext.prompt_toolkit.application.current import AppSession, create_app_session
+from aldakit.ext.prompt_toolkit.data_structures import Size
+from aldakit.ext.prompt_toolkit.input import PipeInput, create_pipe_input
+from aldakit.ext.prompt_toolkit.output.vt100 import Vt100_Output
 
 __all__ = ["PromptToolkitSSHSession", "PromptToolkitSSHServer"]
 

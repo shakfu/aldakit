@@ -18,12 +18,11 @@ from ..types import MidiSequence
 
 # Try to import the native module
 try:
-    from ... import _tsf  # type: ignore[attr-defined]
+    from ... import _tsf
 
     HAS_TSF = True
 except ImportError:
     HAS_TSF = False
-    _tsf = None
 
 
 def is_available() -> bool:
@@ -71,13 +70,13 @@ class TsfBackend(MidiBackend):
             RuntimeError: If TinySoundFont module is not available.
             FileNotFoundError: If no SoundFont is found.
         """
-        if not HAS_TSF or _tsf is None:
+        if not HAS_TSF:
             raise RuntimeError(
                 "TinySoundFont backend not available. "
                 "The _tsf native module was not built or failed to load."
             )
 
-        self._player = _tsf.TsfPlayer()  # type: ignore[union-attr]
+        self._player = _tsf.TsfPlayer()
         self._soundfont_path: Path | None = None
 
         # Find SoundFont. Paths may come from a config file, an environment
@@ -134,7 +133,13 @@ class TsfBackend(MidiBackend):
 
         Returns:
             0 to indicate playback started (single slot).
+
+        Raises:
+            RuntimeError: If no audio output device could be started.
         """
+        # The player sorts its schedule when playback starts, so a sequence
+        # already playing is stopped (silencing its notes) and restarted.
+        self._player.stop()
         self._player.clear_schedule()
 
         # Schedule program changes
@@ -155,7 +160,8 @@ class TsfBackend(MidiBackend):
                 note.duration,
             )
 
-        self._player.play()
+        if not self._player.play():
+            raise RuntimeError("Could not start the audio output device")
         return 0
 
     def save(self, sequence: MidiSequence, path: Path | str) -> None:

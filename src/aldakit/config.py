@@ -23,6 +23,7 @@ Backend options:
 
 import os
 from configparser import ConfigParser
+from configparser import Error as ConfigParserError
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -87,9 +88,19 @@ def _expand_path(path: str) -> str:
 
 
 def _load_file(config: Config, path: Path) -> None:
-    """Load settings from an INI file into config."""
+    """Load settings from an INI file into config.
+
+    Raises:
+        ValueError: If the file is not valid INI or holds an invalid value.
+            Every message names the file.
+    """
     parser = ConfigParser()
-    parser.read(path)
+    try:
+        parser.read(path)
+    except ConfigParserError as error:
+        # MissingSectionHeaderError and ParsingError are not ValueErrors, so
+        # the CLI's handler missed them and every command tracebacked.
+        raise ValueError(f"{path}: {error}") from error
 
     if not parser.has_section("aldakit"):
         return
@@ -109,12 +120,17 @@ def _load_file(config: Config, path: Path) -> None:
             setattr(config, key, value)
             config._sources[key] = source
 
-    # Integer options
-    if parser.has_option("aldakit", "tempo"):
-        config.tempo = parser.getint("aldakit", "tempo")
-        config._sources["tempo"] = source
+    try:
+        # Integer options
+        if parser.has_option("aldakit", "tempo"):
+            config.tempo = parser.getint("aldakit", "tempo")
+            if config.tempo <= 0:
+                raise ValueError(f"tempo must be positive, got {config.tempo}")
+            config._sources["tempo"] = source
 
-    # Boolean options
-    if parser.has_option("aldakit", "verbose"):
-        config.verbose = parser.getboolean("aldakit", "verbose")
-        config._sources["verbose"] = source
+        # Boolean options
+        if parser.has_option("aldakit", "verbose"):
+            config.verbose = parser.getboolean("aldakit", "verbose")
+            config._sources["verbose"] = source
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error

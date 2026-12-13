@@ -59,7 +59,7 @@ def render_pcm(
         ValueError: If the SoundFont cannot be loaded.
     """
     try:
-        from .. import _tsf  # type: ignore[attr-defined]
+        from .. import _tsf
     except ImportError as exc:  # pragma: no cover - depends on the build
         raise RuntimeError(
             "Rendering to audio needs the _tsf native module, which was not "

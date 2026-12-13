@@ -122,7 +122,12 @@ class TestTheoryCalculations:
             ("F# C#", {"f": "+", "c": "+"}),
             ("bb eb", {"b": "-", "e": "-"}),
             ("", {}),
-            ("x+ q-", {}),
+            ("x+ q-", None),
+            ("f+ minor", {"f": "+", "c": "+", "g": "+"}),
+            ("a major", {"f": "+", "c": "+", "g": "+"}),
+            ("z major", None),
+            ("f++ b", None),
+            ("f++ bb", {"f": "++", "b": "-"}),
         ],
     )
     def test_key_signature_from_string(self, spec, expected):
@@ -168,8 +173,9 @@ class TestTheoryCalculations:
                 # E flat dorian shares D flat major's five flats.
                 {"b": "-", "e": "-", "a": "-", "d": "-", "g": "-"},
             ),
-            # Not a key name, so it falls back to reading accidentals.
-            (["e", "flat", "b"], {"e": "-"}),
+            # Not a key name, and the trailing "b" has no accidental.
+            (["e", "flat", "b"], None),
+            (["f", "sharp", "sharp"], {"f": "++"}),
         ],
     )
     def test_key_signature_from_symbols(self, symbols, expected):

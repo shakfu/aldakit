@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Callable, Iterable, Mapping, Pattern, Sequence
 
-from prompt_toolkit.completion import CompleteEvent, Completer, Completion
-from prompt_toolkit.document import Document
-from prompt_toolkit.formatted_text import AnyFormattedText
+from aldakit.ext.prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.formatted_text import AnyFormattedText
 
 __all__ = [
     "WordCompleter",

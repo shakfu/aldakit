@@ -5,8 +5,8 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Generator
 
 if TYPE_CHECKING:
-    from prompt_toolkit.input.base import Input
-    from prompt_toolkit.output.base import Output
+    from aldakit.ext.prompt_toolkit.input.base import Input
+    from aldakit.ext.prompt_toolkit.output.base import Output
 
     from .application import Application
 
@@ -54,7 +54,7 @@ class AppSession:
     @property
     def input(self) -> Input:
         if self._input is None:
-            from prompt_toolkit.input.defaults import create_input
+            from aldakit.ext.prompt_toolkit.input.defaults import create_input
 
             self._input = create_input()
         return self._input
@@ -62,7 +62,7 @@ class AppSession:
     @property
     def output(self) -> Output:
         if self._output is None:
-            from prompt_toolkit.output.defaults import create_output
+            from aldakit.ext.prompt_toolkit.output.defaults import create_output
 
             self._output = create_output()
         return self._output
@@ -180,13 +180,13 @@ def create_app_session_from_tty() -> Generator[AppSession, None, None]:
 
     Usage::
 
-        from prompt_toolkit.shortcuts import prompt
+        from aldakit.ext.prompt_toolkit.shortcuts import prompt
 
         with create_app_session_from_tty():
             prompt('>')
     """
-    from prompt_toolkit.input.defaults import create_input
-    from prompt_toolkit.output.defaults import create_output
+    from aldakit.ext.prompt_toolkit.input.defaults import create_input
+    from aldakit.ext.prompt_toolkit.output.defaults import create_output
 
     input = create_input(always_prefer_tty=True)
     output = create_output(always_prefer_tty=True)

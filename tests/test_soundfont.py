@@ -223,6 +223,25 @@ class TestSoundFontManager:
         assert result == target
         assert target.read_bytes() == b"new data"
 
+    def test_interrupted_download_leaves_no_files(self, tmp_path, monkeypatch):
+        """Ctrl+C is not an Exception, so the partial file used to stay in tmp."""
+        seen = []
+
+        def interrupted(url, path, callback):
+            seen.append(path)
+            path.write_bytes(b"partial")
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(
+            SoundFontManager, "_download_file", staticmethod(interrupted)
+        )
+        manager = SoundFontManager(soundfont_dir=tmp_path)
+        with pytest.raises(KeyboardInterrupt):
+            manager.download("TimGM6mb")
+        # Written beside the target, so the final rename is atomic.
+        assert seen[0].parent == tmp_path
+        assert list(tmp_path.iterdir()) == []
+
     def test_a_refused_download_says_how_to_get_the_file(self, tmp_path, monkeypatch):
         """A host behind a bot challenge answers every retry with 403.
 

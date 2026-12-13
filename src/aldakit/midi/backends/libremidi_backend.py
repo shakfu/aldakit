@@ -51,7 +51,7 @@ class LibremidiBackend(MidiBackend):
             virtual_port_name: Name for the virtual MIDI port when no physical
                 ports are available. Defaults to DEFAULT_VIRTUAL_PORT_NAME.
         """
-        from ... import _libremidi  # type: ignore[attr-defined]
+        from ... import _libremidi
 
         self._libremidi = _libremidi
         self._port_name = port_name
@@ -80,8 +80,7 @@ class LibremidiBackend(MidiBackend):
                     port.port_name == self._port_name
                     or port.display_name == self._port_name
                 ):
-                    self._midi_out.open_port(port)
-                    self._port_opened = True
+                    self._open(self._midi_out.open_port(port), port.display_name)
                     return
             raise RuntimeError(
                 f"Port '{self._port_name}' not found. "
@@ -89,12 +88,24 @@ class LibremidiBackend(MidiBackend):
             )
         elif ports:
             # Use first available port
-            self._midi_out.open_port(ports[0])
-            self._port_opened = True
+            self._open(self._midi_out.open_port(ports[0]), ports[0].display_name)
         else:
             # Create a virtual port
-            self._midi_out.open_virtual_port(self._virtual_port_name)
-            self._port_opened = True
+            self._open(
+                self._midi_out.open_virtual_port(self._virtual_port_name),
+                self._virtual_port_name,
+            )
+
+    def _open(self, error: object, name: str) -> None:
+        """Record an opened port, or raise the error libremidi returned.
+
+        A failed open used to be ignored, so playback reported success and
+        sent nothing.
+        """
+        if error:
+            self._midi_out = None
+            raise RuntimeError(f"Could not open MIDI port {name!r}: {error}")
+        self._port_opened = True
 
     @property
     def concurrent_mode(self) -> bool:

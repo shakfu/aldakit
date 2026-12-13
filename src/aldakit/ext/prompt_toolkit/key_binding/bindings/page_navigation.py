@@ -5,8 +5,8 @@ long pages, like in Emacs or Vi.
 
 from __future__ import annotations
 
-from prompt_toolkit.filters import buffer_has_focus, emacs_mode, vi_mode
-from prompt_toolkit.key_binding.key_bindings import (ConditionalKeyBindings,
+from aldakit.ext.prompt_toolkit.filters import buffer_has_focus, emacs_mode, vi_mode
+from aldakit.ext.prompt_toolkit.key_binding.key_bindings import (ConditionalKeyBindings,
                                                      KeyBindings,
                                                      KeyBindingsBase,
                                                      merge_key_bindings)

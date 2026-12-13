@@ -804,6 +804,9 @@ def info_command(args: argparse.Namespace) -> int:
     except AldaParseError as e:
         print(f"Parse error: {e}", file=sys.stderr)
         return 1
+    except AldaGenerationError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
 
     print(filename)
     print(f"  parts:    {len(info.parts)}")
@@ -889,6 +892,10 @@ def lint_command(args: argparse.Namespace) -> int:
     except AldaParseError as e:
         if not quiet:
             print(f"Parse error: {e}", file=sys.stderr)
+        return 2
+    except AldaGenerationError as e:
+        if not quiet:
+            print(f"Error: {e}", file=sys.stderr)
         return 2
 
     if not quiet:
@@ -1098,6 +1105,8 @@ def stdin_mode(
 
                 except AldaParseError as e:
                     print(f"Parse error: {e}", file=sys.stderr)
+                except AldaGenerationError as e:
+                    print(f"Error: {e}", file=sys.stderr)
 
         except KeyboardInterrupt:
             print()
@@ -1139,14 +1148,20 @@ def read_source(args: argparse.Namespace) -> tuple[str, str]:
     if not file_arg.exists():
         print(f"Error: File not found: {file_arg}", file=sys.stderr)
         print(
-            "  Check the path and ensure the file has a .alda or .mid extension.",
+            "  Check the path.",
             file=sys.stderr,
         )
         sys.exit(1)
 
     # Alda sources are UTF-8. Without this, Windows decodes with the locale
     # codepage and any non-ASCII character raises UnicodeDecodeError.
-    return file_arg.read_text(encoding="utf-8"), str(file_arg)
+    try:
+        return file_arg.read_text(encoding="utf-8"), str(file_arg)
+    except UnicodeDecodeError:
+        print(f"Error: {file_arg} is not UTF-8 Alda source.", file=sys.stderr)
+    except OSError as e:
+        print(f"Error: Cannot read {file_arg}: {e.strerror or e}", file=sys.stderr)
+    sys.exit(1)
 
 
 def _resolve_port_specifier(
@@ -1237,6 +1252,15 @@ def _select_repl():
 
 def main(argv: list[str] | None = None) -> int:
     """Main entry point for the CLI."""
+    try:
+        return _main(argv)
+    except OSError as e:
+        # An unwritable -o path, a full disk, and the like.
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+
+
+def _main(argv: list[str] | None) -> int:
     parser = create_parser()
     args = parser.parse_args(argv)
 
@@ -1416,7 +1440,7 @@ def main(argv: list[str] | None = None) -> int:
 
         backend = LibremidiBackend()
         backend.save(sequence, output)
-        print(f"Saved to {output}")
+        print(f"Saved to {output}", file=sys.stderr)
         return 0
 
     choice = _resolve_backend_interactively(args, config, port)

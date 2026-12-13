@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING, Callable
 
-from prompt_toolkit.clipboard import ClipboardData
+from aldakit.ext.prompt_toolkit.clipboard import ClipboardData
 
 if TYPE_CHECKING:
     from .bindings.vi import TextObject

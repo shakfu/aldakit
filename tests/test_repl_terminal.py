@@ -124,7 +124,9 @@ class TestStdlibRepl:
     def test_load_then_play_uses_the_buffer(self, stubbed, monkeypatch, tmp_path):
         song = tmp_path / "song.alda"
         song.write_text("piano: c d e", encoding="utf-8")
-        _, output = drive(keys(f":load {song}".encode(), ENTER, b":play", ENTER), monkeypatch)
+        _, output = drive(
+            keys(f":load {song}".encode(), ENTER, b":play", ENTER), monkeypatch
+        )
         assert "Loaded" in output
         assert len(stubbed.played) == 1
 
@@ -136,7 +138,9 @@ class TestStdlibRepl:
         assert stubbed.played == []
 
     def test_parse_errors_do_not_end_the_session(self, stubbed, monkeypatch):
-        status, output = drive(keys(b"piano: (((", ENTER, b"piano: c", ENTER), monkeypatch)
+        status, output = drive(
+            keys(b"piano: (((", ENTER, b"piano: c", ENTER), monkeypatch
+        )
         assert status == 0
         assert "Error" in output
         assert len(stubbed.played) == 1

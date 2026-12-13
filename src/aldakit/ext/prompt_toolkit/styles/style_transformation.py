@@ -16,9 +16,9 @@ from abc import ABCMeta, abstractmethod
 from colorsys import hls_to_rgb, rgb_to_hls
 from typing import Callable, Hashable, Sequence
 
-from prompt_toolkit.cache import memoized
-from prompt_toolkit.filters import FilterOrBool, to_filter
-from prompt_toolkit.utils import AnyFloat, to_float, to_str
+from aldakit.ext.prompt_toolkit.cache import memoized
+from aldakit.ext.prompt_toolkit.filters import FilterOrBool, to_filter
+from aldakit.ext.prompt_toolkit.utils import AnyFloat, to_float, to_str
 
 from .base import ANSI_COLOR_NAMES, Attrs
 from .style import parse_color
@@ -195,7 +195,7 @@ class AdjustBrightnessStyleTransformation(StyleTransformation):
         """
         # Do RGB lookup for ANSI colors.
         try:
-            from prompt_toolkit.output.vt100 import ANSI_COLORS_TO_RGB
+            from aldakit.ext.prompt_toolkit.output.vt100 import ANSI_COLORS_TO_RGB
 
             r, g, b = ANSI_COLORS_TO_RGB[color]
             return r / 255.0, g / 255.0, b / 255.0

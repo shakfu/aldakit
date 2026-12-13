@@ -10,13 +10,13 @@ import time
 from abc import ABCMeta, abstractmethod
 from typing import TYPE_CHECKING
 
-from prompt_toolkit.formatted_text import (HTML, AnyFormattedText,
+from aldakit.ext.prompt_toolkit.formatted_text import (HTML, AnyFormattedText,
                                            StyleAndTextTuples,
                                            to_formatted_text)
-from prompt_toolkit.formatted_text.utils import fragment_list_width
-from prompt_toolkit.layout.dimension import AnyDimension, D
-from prompt_toolkit.layout.utils import explode_text_fragments
-from prompt_toolkit.utils import get_cwidth
+from aldakit.ext.prompt_toolkit.formatted_text.utils import fragment_list_width
+from aldakit.ext.prompt_toolkit.layout.dimension import AnyDimension, D
+from aldakit.ext.prompt_toolkit.layout.utils import explode_text_fragments
+from aldakit.ext.prompt_toolkit.utils import get_cwidth
 
 if TYPE_CHECKING:
     from .base import ProgressBar, ProgressBarCounter

@@ -8,8 +8,8 @@ from ctypes import byref, windll
 from ctypes.wintypes import DWORD, HANDLE
 from typing import Any, TextIO
 
-from prompt_toolkit.data_structures import Size
-from prompt_toolkit.win32_types import STD_OUTPUT_HANDLE
+from aldakit.ext.prompt_toolkit.data_structures import Size
+from aldakit.ext.prompt_toolkit.win32_types import STD_OUTPUT_HANDLE
 
 from .base import Output
 from .color_depth import ColorDepth

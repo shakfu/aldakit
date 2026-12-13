@@ -435,3 +435,82 @@ class TestExampleFilesPlayback:
 
         # Verify all notes have matching note_off events
         assert len(events_received["note_on"]) == len(events_received["note_off"])
+
+
+class TestStoppedSlotSilencesItsNotes:
+    def _manager(self, sent):
+        return AsyncPlaybackManager(
+            send_note_on=lambda c, n, v: sent.append(("on", c, n)),
+            send_note_off=lambda c, n: sent.append(("off", c, n)),
+            send_program_change=lambda c, p: None,
+            send_control_change=lambda c, k, v: None,
+            send_all_notes_off=None,
+        )
+
+    def test_stop_slot_ends_sounding_notes(self):
+        sent: list = []
+        manager = self._manager(sent)
+        sequence = MidiSequence(notes=[MidiNote(60, 100, 0.0, 10.0, 0)])
+        slot = manager.play(sequence)
+        deadline = time.perf_counter() + 2
+        while ("on", 0, 60) not in sent and time.perf_counter() < deadline:
+            time.sleep(0.005)
+        manager.stop_slot(slot)
+        assert sent == [("on", 0, 60), ("off", 0, 60)]
+
+    def test_zero_length_notes_are_not_played(self):
+        manager = self._manager([])
+        events = manager._build_events(
+            MidiSequence(notes=[MidiNote(60, 100, 0.0, 0.0, 0)])
+        )
+        assert events == []
+
+    def test_concurrent_plays_take_different_slots(self):
+        import threading
+
+        manager = self._manager([])
+        sequence = MidiSequence(notes=[MidiNote(60, 100, 0.0, 0.2, 0)])
+        slots: list = []
+        barrier = threading.Barrier(8)
+
+        def go():
+            barrier.wait()
+            slots.append(manager.play(sequence))
+
+        threads = [threading.Thread(target=go) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        manager.stop()
+        taken = [s for s in slots if s is not None]
+        assert len(taken) == len(set(taken))
+
+
+def test_exit_during_playback_ends_its_notes():
+    """Slot threads are daemons, so exiting mid-note left the note sounding."""
+    import subprocess
+    import sys
+    import textwrap
+
+    script = textwrap.dedent(
+        """
+        from aldakit.midi.backends.async_playback import AsyncPlaybackManager
+        from aldakit.midi.types import MidiNote, MidiSequence
+
+        def say(*args):
+            print(*args, flush=True)
+
+        manager = AsyncPlaybackManager(
+            lambda c, n, v: say("on", n), lambda c, n: say("off", n),
+            lambda c, p: None, lambda c, k, v: None,
+        )
+        manager.play(MidiSequence(notes=[MidiNote(60, 100, 0.0, 30.0, 0)]))
+        import time
+        time.sleep(0.2)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30
+    )
+    assert result.stdout.split("\n")[:2] == ["on 60", "off 60"], result.stderr

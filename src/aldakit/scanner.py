@@ -1,7 +1,12 @@
 """Lexer for the Alda music programming language."""
 
+import re
+
 from .errors import AldaScanError
 from .tokens import SourcePosition, Token, TokenType
+
+# On-repetitions after the apostrophe: '1, '1-3, '1,3-5.
+_REPETITIONS = re.compile(r"\d+(-\d+)?(,\d+(-\d+)?)*")
 
 
 class Scanner:
@@ -260,6 +265,18 @@ class Scanner:
                 "Expected repetition range after apostrophe",
                 hint="On-repetitions select which repeats to play. Example: c'1,3 or c'1-3",
             )
+        if not _REPETITIONS.fullmatch(ranges_str):
+            self._error(
+                f"Malformed repetition range {ranges_str!r}",
+                hint="Use numbers, ranges and commas. Example: c'1,3 or c'1-3",
+            )
+        for span in ranges_str.split(","):
+            first, _, last = span.partition("-")
+            if int(first) < 1 or (last and int(last) < int(first)):
+                self._error(
+                    f"Invalid repetition range {span!r}",
+                    hint="Repetitions count from 1, and a range runs low to high.",
+                )
         self._add_token(TokenType.REPETITIONS, ranges_str)
 
     def _is_marker_char(self, c: str) -> bool:
@@ -321,6 +338,8 @@ class Scanner:
                 )
             if self._peek() == "\\":
                 self._advance()  # Skip escape char
+                if self._is_at_end():
+                    break  # a trailing backslash escapes nothing
             self._advance()
 
         if self._is_at_end():
@@ -342,6 +361,8 @@ class Scanner:
                 self._line_start = self._current + 1
             if self._peek() == "\\":
                 self._advance()
+                if self._is_at_end():
+                    break  # a trailing backslash escapes nothing
             self._advance()
 
         if self._is_at_end():

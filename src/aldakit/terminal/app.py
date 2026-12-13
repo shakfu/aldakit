@@ -170,9 +170,13 @@ def run_editor(
                 draw()
                 continue
 
-            on_first_line = "\n" not in editor.state.text[:editor.state.cursor]
-            on_last_line = "\n" not in editor.state.text[editor.state.cursor:]
-            if event.kind in (KeyKind.ARROW_UP, KeyKind.PAGE_UP) and history.entries and on_first_line:
+            on_first_line = "\n" not in editor.state.text[: editor.state.cursor]
+            on_last_line = "\n" not in editor.state.text[editor.state.cursor :]
+            if (
+                event.kind in (KeyKind.ARROW_UP, KeyKind.PAGE_UP)
+                and history.entries
+                and on_first_line
+            ):
                 step = HISTORY_PAGE if event.kind is KeyKind.PAGE_UP else 1
                 if history_index is None:
                     history_draft = editor.state.text
@@ -182,7 +186,11 @@ def run_editor(
                 editor.set_text(history.entries[history_index])
                 draw()
                 continue
-            if event.kind in (KeyKind.ARROW_DOWN, KeyKind.PAGE_DOWN) and history_index is not None and on_last_line:
+            if (
+                event.kind in (KeyKind.ARROW_DOWN, KeyKind.PAGE_DOWN)
+                and history_index is not None
+                and on_last_line
+            ):
                 step = HISTORY_PAGE if event.kind is KeyKind.PAGE_DOWN else 1
                 if history_index + step < len(history.entries):
                     history_index += step
@@ -198,7 +206,9 @@ def run_editor(
                 leave_editor_line()
                 if action.text.strip():
                     history.append(action.text)
-                    submit(action.text.strip())
+                    _submit_interruptibly(
+                        mode, lambda: submit(action.text.strip()), stop_playback
+                    )
                 history_index = None
                 history_draft = ""
                 if should_exit and should_exit():
@@ -248,7 +258,9 @@ def run_line_mode(
     try:
         while True:
             if interactive:
-                output_stream.write(REPL_CONTINUATION_PROMPT if pending else REPL_PROMPT)
+                output_stream.write(
+                    REPL_CONTINUATION_PROMPT if pending else REPL_PROMPT
+                )
                 output_stream.flush()
             line = input_stream.readline()
             if not line:
@@ -269,6 +281,31 @@ def run_line_mode(
     finally:
         history.save()
     return 0
+
+
+def _submit_interruptibly(
+    mode: TerminalMode,
+    run: Callable[[], None],
+    stop_playback: Callable[[], None] | None,
+) -> None:
+    """Run a submitted entry with the terminal's own mode restored.
+
+    Raw mode turns Ctrl+C into a byte the editor reads only between entries,
+    so a sequential :play could not be interrupted. Restored, Ctrl+C raises
+    KeyboardInterrupt here, which stops playback and keeps the session.
+    """
+    mode.restore()
+    try:
+        run()
+    except KeyboardInterrupt:
+        if stop_playback:
+            stop_playback()
+        print()
+    finally:
+        try:
+            mode.apply()
+        except RawModeUnavailable:
+            pass
 
 
 def _suspend(mode: TerminalMode) -> None:
@@ -297,9 +334,7 @@ def _key_source(input_stream, mode: TerminalMode):
     if _is_windows() and descriptor_of(input_stream) is not None:
         from .windows import ConsoleKeySource
 
-        return ConsoleKeySource(
-            virtual_terminal_input=mode.virtual_terminal_input
-        )
+        return ConsoleKeySource(virtual_terminal_input=mode.virtual_terminal_input)
     return getattr(input_stream, "buffer", input_stream)
 
 

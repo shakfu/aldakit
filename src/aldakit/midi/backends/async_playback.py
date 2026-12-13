@@ -7,8 +7,10 @@ libuv-based concurrent playback.
 
 from __future__ import annotations
 
+import atexit
 import threading
 import time
+import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable
 
@@ -22,6 +24,15 @@ from ...constants import (
 
 if TYPE_CHECKING:
     from ..types import MidiSequence
+
+# Slot threads are daemons, killed mid-note at exit; stop them first.
+_LIVE_MANAGERS: weakref.WeakSet[AsyncPlaybackManager] = weakref.WeakSet()
+
+
+@atexit.register
+def _stop_live_managers() -> None:
+    for manager in list(_LIVE_MANAGERS):
+        manager.shutdown()
 
 
 @dataclass
@@ -96,6 +107,7 @@ class AsyncPlaybackManager:
         self._lock = threading.Lock()
         self._concurrent_mode = True
         self._shutdown = False
+        _LIVE_MANAGERS.add(self)
 
     @property
     def concurrent_mode(self) -> bool:
@@ -117,11 +129,17 @@ class AsyncPlaybackManager:
         """Check if any slot is currently playing."""
         return self.active_count > 0
 
-    def _find_free_slot(self) -> PlaybackSlot | None:
-        """Find a free playback slot."""
+    def _claim_free_slot(self) -> PlaybackSlot | None:
+        """Mark a free slot active and return it, under one lock.
+
+        Finding and claiming separately let two concurrent play() calls
+        take the same slot.
+        """
         with self._lock:
             for slot in self._slots:
                 if not slot.active:
+                    slot.active = True
+                    slot.stop_requested = False
                     return slot
         return None
 
@@ -147,8 +165,11 @@ class AsyncPlaybackManager:
                 )
             )
 
-        # Add note on/off events
+        # Add note on/off events. A zero-length note is skipped: its off would
+        # sort before its on below and leave it sounding.
         for note in sequence.notes:
+            if note.duration <= 0:
+                continue
             events.append(
                 PlaybackEvent(
                     time=note.start_time,
@@ -170,6 +191,10 @@ class AsyncPlaybackManager:
 
     def _play_slot(self, slot: PlaybackSlot) -> None:
         """Play events in a slot (runs in a thread)."""
+        # Notes this slot started and has not ended, keyed by (channel, pitch)
+        # with a count for overlapping repeats. A stopped slot ends them
+        # itself: all-notes-off would also cut the other slots.
+        sounding: dict[tuple[int, int], int] = {}
         try:
             slot.start_time = time.perf_counter()
 
@@ -198,14 +223,23 @@ class AsyncPlaybackManager:
                 # Send the event
                 if event.event_type == "note_on":
                     self._send_note_on(*event.args)
+                    key = event.args[:2]
+                    sounding[key] = sounding.get(key, 0) + 1
                 elif event.event_type == "note_off":
                     self._send_note_off(*event.args)
+                    key = event.args[:2]
+                    if sounding.get(key, 0) > 1:
+                        sounding[key] -= 1
+                    else:
+                        sounding.pop(key, None)
                 elif event.event_type == "program":
                     self._send_program_change(*event.args)
                 elif event.event_type == "control":
                     self._send_control_change(*event.args)
 
         finally:
+            for channel, pitch in sounding:
+                self._send_note_off(channel, pitch)
             with self._lock:
                 slot.active = False
                 slot.events = []
@@ -232,21 +266,17 @@ class AsyncPlaybackManager:
             while self.is_playing():
                 time.sleep(SEQUENTIAL_MODE_SLEEP)
 
-        # Find a free slot
-        slot = self._find_free_slot()
-        if slot is None:
-            return None  # All slots busy
-
-        # Build events and start playback
         events = self._build_events(sequence)
         if not events:
             return None
 
+        slot = self._claim_free_slot()
+        if slot is None:
+            return None  # All slots busy
+
         with self._lock:
-            slot.active = True
             slot.events = events
             slot.event_index = 0
-            slot.stop_requested = False
 
         slot.thread = threading.Thread(
             target=self._play_slot, args=(slot,), daemon=True
@@ -299,6 +329,7 @@ class AsyncPlaybackManager:
     def shutdown(self) -> None:
         """Shutdown the playback manager, stopping all playback."""
         self._shutdown = True
+        _LIVE_MANAGERS.discard(self)
         self.stop()
 
     def get_slot_info(self) -> list[dict]:

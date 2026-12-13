@@ -1,5 +1,7 @@
 """Tests for AST-level transformers."""
 
+import pytest
+
 from aldakit.compose import (
     note,
     rest,
@@ -765,3 +767,89 @@ class TestInterleaveExtended:
         melody = seq(note("c"), note("d"))
         result = interleave(melody)
         assert len(result.elements) == 2
+
+
+class TestComposeTransformsFollowRendering:
+    """Transforms must change what plays, not what midi_pitch assumes."""
+
+    @staticmethod
+    def pitches(sequence):
+        from aldakit import Score
+        from aldakit.compose import part
+
+        return [
+            n.pitch for n in Score.from_elements(part("piano"), sequence).midi.notes
+        ]
+
+    @staticmethod
+    def durations(sequence):
+        from aldakit import Score
+        from aldakit.compose import part
+
+        notes = Score.from_elements(part("piano"), sequence).midi.notes
+        return [round(n.duration / 0.9, 4) for n in notes]
+
+    def test_transpose_keeps_inherited_octave(self):
+        from aldakit.compose import note, seq
+        from aldakit.compose.transform import transpose
+
+        assert self.pitches(transpose(seq(note("c", octave=5), note("d")), 2)) == [
+            74,
+            76,
+        ]
+
+    def test_invert_keeps_inherited_octave(self):
+        from aldakit.compose import note, seq
+        from aldakit.compose.transform import invert
+
+        assert self.pitches(invert(seq(note("c", octave=5), note("d")))) == [72, 70]
+
+    def test_transpose_reaches_into_repeats(self):
+        from aldakit.compose import note, seq
+        from aldakit.compose.transform import transpose
+
+        assert self.pitches(transpose(seq(note("c", octave=4) * 2), 1)) == [61, 61]
+
+    def test_augment_is_exact_or_refuses(self):
+        from aldakit.compose import note, seq
+        from aldakit.compose.transform import augment
+
+        assert self.durations(augment(seq(note("c", duration=8)), 3)) == [0.75]
+        assert self.durations(augment(seq(note("c", duration=1)), 2)) == [4.0]
+        with pytest.raises(ValueError):
+            augment(seq(note("c", duration=8)), 11)  # 5.5 beats
+
+    def test_chord_keeps_dots(self):
+        from aldakit.compose import chord, note, seq
+        from aldakit.compose.transform import augment, transpose
+
+        dotted = seq(chord(note("c"), note("e"), duration=4, dots=1))
+        assert self.durations(transpose(dotted, 1)) == [0.75, 0.75]
+        assert self.durations(augment(dotted, 2)) == [1.5, 1.5]
+
+    def test_diminish_scales_dotted_default(self):
+        from aldakit.compose import note, seq
+        from aldakit.compose.transform import diminish
+
+        assert self.durations(diminish(seq(note("c", dots=1)), 2)) == [0.375]
+
+    def test_metadata_is_kept(self):
+        from aldakit.compose import note, seq
+        from aldakit.compose.transform import augment, transpose
+
+        sequence = seq(note("c", duration=4))
+        sequence.metadata["source"] = "test"
+        assert transpose(sequence, 1).metadata == {"source": "test"}
+        assert augment(sequence, 2).metadata == {"source": "test"}
+
+
+class TestMidiCutsKeepState:
+    @pytest.mark.parametrize("cut", ["shift", "trim"])
+    def test_program_and_tempo_survive_the_cut(self, cut):
+        from aldakit import Score
+        from aldakit.midi.transform import shift, trim
+
+        midi = Score("violin: (tempo 60) c d e f").midi
+        result = shift(midi, -0.5) if cut == "shift" else trim(midi, 1.0)
+        assert [(p.program, p.time) for p in result.program_changes] == [(40, 0.0)]
+        assert [(t.bpm, t.time) for t in result.tempo_changes] == [(60.0, 0.0)]

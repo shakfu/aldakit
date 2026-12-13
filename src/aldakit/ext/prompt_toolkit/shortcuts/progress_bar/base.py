@@ -20,22 +20,22 @@ import traceback
 from typing import (Callable, Generic, Iterable, Iterator, Sequence, Sized,
                     TextIO, TypeVar, cast)
 
-from prompt_toolkit.application import Application
-from prompt_toolkit.application.current import get_app_session
-from prompt_toolkit.filters import Condition, is_done, renderer_height_is_known
-from prompt_toolkit.formatted_text import (AnyFormattedText,
+from aldakit.ext.prompt_toolkit.application import Application
+from aldakit.ext.prompt_toolkit.application.current import get_app_session
+from aldakit.ext.prompt_toolkit.filters import Condition, is_done, renderer_height_is_known
+from aldakit.ext.prompt_toolkit.formatted_text import (AnyFormattedText,
                                            StyleAndTextTuples,
                                            to_formatted_text)
-from prompt_toolkit.input import Input
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.key_binding.key_processor import KeyPressEvent
-from prompt_toolkit.layout import (ConditionalContainer, FormattedTextControl,
+from aldakit.ext.prompt_toolkit.input import Input
+from aldakit.ext.prompt_toolkit.key_binding import KeyBindings
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPressEvent
+from aldakit.ext.prompt_toolkit.layout import (ConditionalContainer, FormattedTextControl,
                                    HSplit, Layout, VSplit, Window)
-from prompt_toolkit.layout.controls import UIContent, UIControl
-from prompt_toolkit.layout.dimension import AnyDimension, D
-from prompt_toolkit.output import ColorDepth, Output
-from prompt_toolkit.styles import BaseStyle
-from prompt_toolkit.utils import in_main_thread
+from aldakit.ext.prompt_toolkit.layout.controls import UIContent, UIControl
+from aldakit.ext.prompt_toolkit.layout.dimension import AnyDimension, D
+from aldakit.ext.prompt_toolkit.output import ColorDepth, Output
+from aldakit.ext.prompt_toolkit.styles import BaseStyle
+from aldakit.ext.prompt_toolkit.utils import in_main_thread
 
 from .formatters import Formatter, create_default_formatters
 

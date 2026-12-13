@@ -223,24 +223,25 @@ SEMITONE_MAJOR_KEYS: dict[int, str] = {
 }
 
 
-def key_signature_from_string(spec: str) -> dict[str, str]:
-    """Parse a key signature written out as accidentals, e.g. ``"f+ c+ g+"``.
+def key_signature_from_string(spec: str) -> dict[str, str] | None:
+    """Parse a key signature string, e.g. ``"f+ c+ g+"`` or ``"a major"``.
 
-    Unrecognised tokens are ignored, so a partially valid spec yields the
-    accidentals it could understand rather than an error.
+    Returns None if any token is not a letter followed by sharps or flats,
+    so ``"f+ minor"`` is not read as a lone F sharp.
     """
+    tokens = spec.lower().split()
+    if len(tokens) == 2:
+        named = _named_or_modal(tokens[0], tokens[1])
+        if named is not None:
+            return named
     key_sig: dict[str, str] = {}
-    for token in spec.lower().split():
-        if not token:
-            continue
-        letter = token[0]
-        if letter not in PITCH_SEMITONES:
-            continue
-        accidentals = token[1:]
-        if any(c in accidentals for c in SHARP_CHARS):
-            key_sig[letter] = "+"
-        elif any(c in accidentals for c in FLAT_CHARS):
-            key_sig[letter] = "-"
+    for token in tokens:
+        letter, accidentals = token[0], token[1:]
+        if letter not in PITCH_SEMITONES or not accidentals:
+            return None
+        if any(c not in SHARP_CHARS + FLAT_CHARS for c in accidentals):
+            return None
+        key_sig[letter] = "".join("+" if c in SHARP_CHARS else "-" for c in accidentals)
     return key_sig
 
 
@@ -249,19 +250,24 @@ def key_signature_from_string(spec: str) -> dict[str, str]:
 ACCIDENTAL_WORDS: dict[str, str] = {"flat": "-", "sharp": "+"}
 
 
-def key_signature_from_accidental_words(symbols: list[str]) -> dict[str, str]:
-    """Parse ``["e", "flat", "b", "flat"]`` into ``{"e": "-", "b": "-"}``."""
+def key_signature_from_accidental_words(symbols: list[str]) -> dict[str, str] | None:
+    """Parse ``["e", "flat", "b", "flat"]`` into ``{"e": "-", "b": "-"}``.
+
+    A letter may take several words: ``["f", "sharp", "sharp"]`` is a double
+    sharp. Returns None if any symbol is out of place.
+    """
     key_sig: dict[str, str] = {}
     i = 0
     while i < len(symbols):
-        if symbols[i] in PITCH_SEMITONES and i + 1 < len(symbols):
-            letter = symbols[i]
-            accidental = ACCIDENTAL_WORDS.get(symbols[i + 1])
-            if accidental is not None:
-                key_sig[letter] = accidental
-                i += 2
-                continue
+        letter = symbols[i]
         i += 1
+        accidentals = ""
+        while i < len(symbols) and symbols[i] in ACCIDENTAL_WORDS:
+            accidentals += ACCIDENTAL_WORDS[symbols[i]]
+            i += 1
+        if letter not in PITCH_SEMITONES or not accidentals:
+            return None
+        key_sig[letter] = accidentals
     return key_sig
 
 

@@ -1,6 +1,7 @@
 """Standard MIDI File (SMF) writer."""
 
 import struct
+from bisect import bisect_right
 from pathlib import Path
 
 from ..constants import (
@@ -51,7 +52,8 @@ def _seconds_to_ticks_simple(seconds: float, ticks_per_beat: int, tempo_us: int)
     # microseconds / tempo_us = beats
     # beats * ticks_per_beat = ticks
     beats = (seconds * 1_000_000) / tempo_us
-    return int(beats * ticks_per_beat)
+    # Round: truncating turned 239.9999 into 239, a one-tick jitter.
+    return round(beats * ticks_per_beat)
 
 
 class TempoMap:
@@ -101,18 +103,11 @@ class TempoMap:
         if seconds <= 0:
             return 0
 
-        # Find the tempo segment containing this timestamp
-        # Walk through tempo points to find the last one <= seconds
-        last_point_time = 0.0
-        last_point_tempo_us = self.default_tempo_us
-        last_point_tick = 0
-
-        for point_time, point_tempo_us, point_tick in self._tempo_points:
-            if point_time > seconds:
-                break
-            last_point_time = point_time
-            last_point_tempo_us = point_tempo_us
-            last_point_tick = point_tick
+        # The last tempo point at or before this time
+        index = bisect_right(self._tempo_points, seconds, key=lambda p: p[0]) - 1
+        last_point_time, last_point_tempo_us, last_point_tick = self._tempo_points[
+            max(0, index)
+        ]
 
         # Compute ticks from last tempo change point to target time
         remaining_duration = seconds - last_point_time
@@ -123,9 +118,15 @@ class TempoMap:
         return last_point_tick + remaining_ticks
 
 
+# The set-tempo meta event holds 3 bytes: tempos under about 3.58 BPM do not
+# fit. The writer and its tempo map both use the clamped value, so ticks stay
+# right in seconds and only the written BPM differs.
+_MAX_TEMPO_US = 0xFFFFFF
+
+
 def _bpm_to_tempo(bpm: float) -> int:
-    """Convert BPM to microseconds per beat."""
-    return int(60_000_000 / bpm)
+    """Convert BPM to microseconds per beat, clamped to what SMF can store."""
+    return max(1, min(_MAX_TEMPO_US, round(60_000_000 / bpm)))
 
 
 def write_midi_file(sequence: MidiSequence, path: Path | str) -> None:
@@ -245,31 +246,44 @@ def _build_channel_track(
             )
             events.append((tick, msg))
 
+    # Same-pitch overlaps (quant above 100) are written as they come, as
+    # Alda writes them: tests/test_alda_reference.py checks against that.
+    spans = [
+        (
+            tempo_map.seconds_to_ticks(note.start_time),
+            tempo_map.seconds_to_ticks(note.start_time + note.duration),
+            note,
+        )
+        for note in sequence.notes
+        if note.channel == channel
+    ]
+
     # Add note on/off events
-    for note in sequence.notes:
-        if note.channel == channel:
-            start_tick = tempo_map.seconds_to_ticks(note.start_time)
-            end_tick = tempo_map.seconds_to_ticks(note.start_time + note.duration)
+    for start_tick, end_tick, note in spans:
+        if end_tick <= start_tick:
+            # Off sorts before on at one tick, so a zero-length note
+            # would sound to the end of the track. It is inaudible anyway.
+            continue
 
-            # Note on: 9n kk vv
-            note_on = bytes(
-                [
-                    MIDI_STATUS_NOTE_ON | (channel & MIDI_CHANNEL_MASK),
-                    note.pitch & MIDI_DATA_MASK,
-                    note.velocity & MIDI_DATA_MASK,
-                ]
-            )
-            # Note off: 8n kk vv
-            note_off = bytes(
-                [
-                    MIDI_STATUS_NOTE_OFF | (channel & MIDI_CHANNEL_MASK),
-                    note.pitch & MIDI_DATA_MASK,
-                    0,
-                ]
-            )
+        # Note on: 9n kk vv
+        note_on = bytes(
+            [
+                MIDI_STATUS_NOTE_ON | (channel & MIDI_CHANNEL_MASK),
+                note.pitch & MIDI_DATA_MASK,
+                note.velocity & MIDI_DATA_MASK,
+            ]
+        )
+        # Note off: 8n kk vv
+        note_off = bytes(
+            [
+                MIDI_STATUS_NOTE_OFF | (channel & MIDI_CHANNEL_MASK),
+                note.pitch & MIDI_DATA_MASK,
+                0,
+            ]
+        )
 
-            events.append((start_tick, note_on))
-            events.append((end_tick, note_off))
+        events.append((start_tick, note_on))
+        events.append((end_tick, note_off))
 
     # Sort events: by tick, then note_off before note_on at same tick
     events.sort(key=lambda e: (e[0], e[1][0] & 0xF0 != MIDI_STATUS_NOTE_OFF))

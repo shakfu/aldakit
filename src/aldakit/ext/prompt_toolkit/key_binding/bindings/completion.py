@@ -8,18 +8,18 @@ import asyncio
 import math
 from typing import TYPE_CHECKING
 
-from prompt_toolkit.application.run_in_terminal import in_terminal
-from prompt_toolkit.completion import (CompleteEvent, Completion,
+from aldakit.ext.prompt_toolkit.application.run_in_terminal import in_terminal
+from aldakit.ext.prompt_toolkit.completion import (CompleteEvent, Completion,
                                        get_common_complete_suffix)
-from prompt_toolkit.formatted_text import StyleAndTextTuples
-from prompt_toolkit.key_binding.key_bindings import KeyBindings
-from prompt_toolkit.key_binding.key_processor import KeyPressEvent
-from prompt_toolkit.keys import Keys
-from prompt_toolkit.utils import get_cwidth
+from aldakit.ext.prompt_toolkit.formatted_text import StyleAndTextTuples
+from aldakit.ext.prompt_toolkit.key_binding.key_bindings import KeyBindings
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPressEvent
+from aldakit.ext.prompt_toolkit.keys import Keys
+from aldakit.ext.prompt_toolkit.utils import get_cwidth
 
 if TYPE_CHECKING:
-    from prompt_toolkit.application import Application
-    from prompt_toolkit.shortcuts import PromptSession
+    from aldakit.ext.prompt_toolkit.application import Application
+    from aldakit.ext.prompt_toolkit.shortcuts import PromptSession
 
 __all__ = [
     "generate_completions",
@@ -87,8 +87,8 @@ def _display_completions_like_readline(
     This will ask for a confirmation if there are too many completions to fit
     on a single page and provide a paginator to walk through them.
     """
-    from prompt_toolkit.formatted_text import to_formatted_text
-    from prompt_toolkit.shortcuts.prompt import create_confirm_session
+    from aldakit.ext.prompt_toolkit.formatted_text import to_formatted_text
+    from aldakit.ext.prompt_toolkit.shortcuts.prompt import create_confirm_session
 
     # Get terminal dimensions.
     term_size = app.output.get_size()
@@ -175,7 +175,7 @@ def _create_more_session(message: str = "--MORE--") -> PromptSession[bool]:
     """
     Create a `PromptSession` object for displaying the "--MORE--".
     """
-    from prompt_toolkit.shortcuts import PromptSession
+    from aldakit.ext.prompt_toolkit.shortcuts import PromptSession
 
     bindings = KeyBindings()
 

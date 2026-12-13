@@ -11,11 +11,11 @@ import re
 from abc import ABCMeta, abstractmethod
 from typing import TYPE_CHECKING, Callable, Dict, Generator, Iterable, Tuple
 
-from prompt_toolkit.document import Document
-from prompt_toolkit.filters import FilterOrBool, to_filter
-from prompt_toolkit.formatted_text.base import StyleAndTextTuples
-from prompt_toolkit.formatted_text.utils import split_lines
-from prompt_toolkit.styles.pygments import pygments_token_to_classname
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.filters import FilterOrBool, to_filter
+from aldakit.ext.prompt_toolkit.formatted_text.base import StyleAndTextTuples
+from aldakit.ext.prompt_toolkit.formatted_text.utils import split_lines
+from aldakit.ext.prompt_toolkit.styles.pygments import pygments_token_to_classname
 
 from .base import Lexer, SimpleLexer
 
@@ -151,7 +151,7 @@ class PygmentsLexer(Lexer):
 
     Note: Don't forget to also load a Pygments compatible style. E.g.::
 
-        from prompt_toolkit.styles.from_pygments import style_from_pygments_cls
+        from aldakit.ext.prompt_toolkit.styles.from_pygments import style_from_pygments_cls
         from pygments.styles import get_style_by_name
         style = style_from_pygments_cls(get_style_by_name('monokai'))
 

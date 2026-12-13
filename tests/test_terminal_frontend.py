@@ -233,7 +233,7 @@ def test_renderer_cursor_column_matches_the_continuation_prompt():
 def test_history_file_is_readable_by_prompt_toolkit(tmp_path):
     """Both frontends share one file, so the format must round-trip."""
     from aldakit import ext  # noqa: F401 -- puts the vendored copy on the path
-    from prompt_toolkit.history import FileHistory
+    from aldakit.ext.prompt_toolkit.history import FileHistory
 
     path = tmp_path / "history"
     history = History(path)
@@ -248,7 +248,7 @@ def test_history_file_is_readable_by_prompt_toolkit(tmp_path):
 
 def test_history_reads_a_prompt_toolkit_file(tmp_path):
     from aldakit import ext  # noqa: F401 -- puts the vendored copy on the path
-    from prompt_toolkit.history import FileHistory
+    from aldakit.ext.prompt_toolkit.history import FileHistory
 
     path = tmp_path / "history"
     writer = FileHistory(str(path))
@@ -440,9 +440,13 @@ def test_menu_scrolls_a_long_candidate_list():
 def test_menu_renders_as_an_aligned_vertical_dropdown():
     from aldakit.terminal.render import MenuView
 
-    renderer = Renderer(TerminalCapabilities(colors=False, cursor_movement=False, width=60))
+    renderer = Renderer(
+        TerminalCapabilities(colors=False, cursor_movement=False, width=60)
+    )
     editor = LineEditor(":play ")
-    output = renderer.render(editor.state, menu=MenuView(["play ", "pwd", "ports"], 0, 1))
+    output = renderer.render(
+        editor.state, menu=MenuView(["play ", "pwd", "ports"], 0, 1)
+    )
     lines = output.split("\n")
     assert lines[0] == "aldakit> :play "
     assert [line.strip() for line in lines[1:]] == ["> play", "pwd", "ports"]
@@ -453,7 +457,9 @@ def test_menu_renders_as_an_aligned_vertical_dropdown():
 def test_menu_highlights_the_selection_with_colour():
     from aldakit.terminal.render import MenuView
 
-    renderer = Renderer(TerminalCapabilities(colors=True, cursor_movement=True, width=60))
+    renderer = Renderer(
+        TerminalCapabilities(colors=True, cursor_movement=True, width=60)
+    )
     editor = LineEditor(":play ")
     output = renderer.render(editor.state, menu=MenuView(["play ", "pwd"], 1, 1))
     assert output.count("\x1b[46;30m") == 1  # exactly one selected row
@@ -463,7 +469,9 @@ def test_menu_highlights_the_selection_with_colour():
 def test_menu_stays_on_screen_near_the_right_margin():
     from aldakit.terminal.render import MenuView
 
-    renderer = Renderer(TerminalCapabilities(colors=False, cursor_movement=False, width=24))
+    renderer = Renderer(
+        TerminalCapabilities(colors=False, cursor_movement=False, width=24)
+    )
     editor = LineEditor("x" * 12)
     output = renderer.render(editor.state, menu=MenuView(["alpha", "beta"], 0, 12))
     for line in output.split("\n"):
@@ -681,3 +689,78 @@ class TestHistorySearch:
         for character in "PIA":
             finder.refine(editor, history, character)
         assert editor.state.text == "piano: d e"
+
+
+def test_concurrent_sessions_keep_each_others_history(tmp_path):
+    """save() rewrote the file from memory, dropping other sessions' entries."""
+    path = tmp_path / "history"
+    first, second = History(path), History(path)
+    first.load()
+    second.load()
+    first.append("from first")
+    second.append("from second")
+    second.save()
+    first.save()
+    merged = History(path)
+    merged.load()
+    assert merged.entries == ["from first", "from second"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="POSIX permission bits make the directory read-only"
+)
+def test_save_to_an_unwritable_directory_does_not_raise(tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        history = History(locked / "history")
+        history.add("piano: c")
+        history.save()
+    finally:
+        locked.chmod(0o700)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges")
+def test_save_keeps_a_symlinked_history_file(tmp_path):
+    real = tmp_path / "real"
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    history = History(link, limit=1)
+    history.append("one")
+    history.append("two")
+    history.save()
+    assert link.is_symlink()
+    reloaded = History(real)
+    reloaded.load()
+    assert reloaded.entries == ["two"]
+
+
+def test_vendored_prompt_toolkit_does_not_touch_sys_path():
+    import importlib
+
+    import aldakit.repl
+
+    importlib.reload(aldakit.repl)
+    assert not any(p.rstrip("/\\").endswith("ext") for p in sys.path)
+    assert "prompt_toolkit" not in sys.modules or not sys.modules[
+        "prompt_toolkit"
+    ].__file__.startswith(str(Path(aldakit.repl.__file__).parent))
+
+
+def test_wide_characters_place_the_cursor_by_display_column():
+    """len() counted a CJK character as one column; terminals draw it as two."""
+    renderer = Renderer(TerminalCapabilities(colors=False, width=80))
+    editor = LineEditor("# \u97f3\u697d")  # a comment with two wide characters
+    assert renderer.cursor_position(editor.state) == (0, len("aldakit> # ") + 4)
+
+
+def test_wide_characters_wrap_at_the_display_width():
+    renderer = Renderer(
+        TerminalCapabilities(colors=False, cursor_movement=False, width=14)
+    )
+    editor = LineEditor("# " + "\u97f3" * 4)
+    rows = renderer.render_lines(editor.state)
+    # "aldakit> # " is 11 columns; one wide character fits, the next wraps.
+    assert [row.text for row in rows] == ["aldakit> # \u97f3", "\u97f3" * 3]
+    assert renderer.cursor_position(editor.state) == (1, 6)

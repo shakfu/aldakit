@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.document import Document
 
 from .base import CompleteEvent, Completer, Completion
 

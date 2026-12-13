@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
 
 from ..ast_nodes import (
+    ASTNode,
     ChordNode,
     DurationNode,
     EventSequenceNode,
@@ -18,6 +20,8 @@ from ..ast_nodes import (
     PartNode,
     RestNode,
     RootNode,
+    VoiceGroupNode,
+    VoiceNode,
 )
 from ..constants import MIDI_DRUM_CHANNEL
 from .types import MidiNote, MidiSequence, canonical_name
@@ -209,6 +213,9 @@ def midi_to_ast(
 ) -> RootNode:
     """Convert a MidiSequence to an AST RootNode.
 
+    Each channel becomes a part. Notes that overlap without starting together
+    are split across voices; lengths no single note value covers are tied.
+
     Args:
         sequence: The MIDI sequence to convert.
         quantize_grid: Grid size in beats for quantization (0.25 = 16th notes).
@@ -217,18 +224,19 @@ def midi_to_ast(
     Returns:
         A RootNode representing the imported MIDI.
     """
-    # Determine tempo
     tempo_changes = sorted(sequence.tempo_changes, key=lambda t: t.time)
     bpm = tempo_changes[0].bpm if tempo_changes else default_bpm
-    per_part_tempos = tempo_changes[1:] if tempo_changes else []
-    tempo_events = [(tc.time, tc.bpm) for tc in per_part_tempos]
+    tempo_map = _TempoMap(bpm, [(tc.time, tc.bpm) for tc in tempo_changes[1:]])
+    # Later tempo changes, placed on the beat grid every part shares.
+    tempo_beats = [
+        (quantize_to_grid(tempo_map.beats(t), quantize_grid), b)
+        for t, b in tempo_map.changes
+    ]
 
     # Group notes by channel
     channels: dict[int, list[MidiNote]] = {}
     for note in sequence.notes:
-        if note.channel not in channels:
-            channels[note.channel] = []
-        channels[note.channel].append(note)
+        channels.setdefault(note.channel, []).append(note)
 
     # Get program changes to determine instruments
     channel_programs: dict[int, int] = {}
@@ -236,7 +244,6 @@ def midi_to_ast(
         if pc.channel not in channel_programs:
             channel_programs[pc.channel] = pc.program
 
-    # Build AST for each channel as a part
     children: list = []
 
     # Add tempo if not default
@@ -256,18 +263,31 @@ def midi_to_ast(
             program = channel_programs.get(channel, 0)
             instrument_name = canonical_name(program)
 
-        # Create part declaration
         declaration = PartDeclarationNode(
             names=[instrument_name],
             alias=None,
             position=None,
         )
 
-        # Convert notes to quantized form
-        quantized = _quantize_notes(notes, bpm, quantize_grid)
-
-        # Convert to AST events
-        events = _notes_to_events(quantized, bpm, tempo_events)
+        quantized = _quantize_notes(notes, tempo_map, quantize_grid)
+        lanes = [_lane_to_events(lane, tempo_beats) for lane in _split_lanes(quantized)]
+        events: list[ASTNode]
+        if len(lanes) == 1:
+            events = lanes[0]
+        else:
+            events = [
+                VoiceGroupNode(
+                    voices=[
+                        VoiceNode(
+                            number=number,
+                            events=EventSequenceNode(events=lane, position=None),
+                            position=None,
+                        )
+                        for number, lane in enumerate(lanes, start=1)
+                    ],
+                    position=None,
+                )
+            ]
 
         # Wrap declaration and events in a PartNode. A bare PartDeclarationNode
         # is not an executable event, so emitting the two as siblings would
@@ -283,21 +303,40 @@ def midi_to_ast(
     return RootNode(children=children, position=None)
 
 
+class _TempoMap:
+    """Seconds to beats across tempo changes."""
+
+    def __init__(self, bpm: float, changes: list[tuple[float, float]]) -> None:
+        self.changes = changes
+        # (seconds, bpm, beats at seconds), from time 0.
+        self._points = [(0.0, bpm, 0.0)]
+        for time, new_bpm in changes:
+            last_time, last_bpm, last_beats = self._points[-1]
+            beats = last_beats + seconds_to_beats(max(0.0, time - last_time), last_bpm)
+            self._points.append((max(time, last_time), new_bpm, beats))
+
+    def beats(self, seconds: float) -> float:
+        index = bisect_right(self._points, seconds, key=lambda p: p[0]) - 1
+        time, bpm, beats = self._points[max(0, index)]
+        return beats + seconds_to_beats(seconds - time, bpm)
+
+
 def _quantize_notes(
-    notes: list[MidiNote], bpm: float, grid: float
+    notes: list[MidiNote], tempo_map: _TempoMap, grid: float
 ) -> list[_QuantizedNote]:
-    """Quantize notes to a grid."""
+    """Quantize note starts and ends to a grid of beats."""
     result = []
 
     for note in notes:
-        start_beats = seconds_to_beats(note.start_time, bpm)
-        duration_beats = seconds_to_beats(note.duration, bpm)
-
-        # Quantize start time
-        start_beats = quantize_to_grid(start_beats, grid)
-
-        # Quantize duration to nearest standard value
-        duration_beats = max(grid, quantize_to_grid(duration_beats, grid))
+        start_beats = quantize_to_grid(tempo_map.beats(note.start_time), grid)
+        end_beats = quantize_to_grid(
+            tempo_map.beats(note.start_time + note.duration), grid
+        )
+        duration_beats = (
+            max(grid, end_beats - start_beats)
+            if grid > 0
+            else (end_beats - start_beats)
+        )
 
         result.append(
             _QuantizedNote(
@@ -316,113 +355,131 @@ def _quantize_notes(
     return result
 
 
-def _notes_to_events(
-    notes: list[_QuantizedNote], bpm: float, tempo_events: list[tuple[float, float]]
-) -> list:
-    """Convert quantized notes to AST events."""
-    if not notes:
-        return []
+_EPSILON_BEATS = 0.01
 
+# Every note value, longest first, for splitting a length into tied notes.
+_TIE_VALUES: list[tuple[int, int, float]] = sorted(
+    [(d, 0, length) for d, length in DURATION_VALUES] + DOTTED_DURATION_VALUES,
+    key=lambda v: -v[2],
+)
+
+
+def _tied_duration(beats: float) -> DurationNode:
+    """A duration of ``beats``, tying note values when no single one fits."""
+    denominator, dots = beats_to_duration(beats)
+    if abs(duration_value_to_beats(denominator, dots) - beats) < _EPSILON_BEATS:
+        return _make_duration_node(denominator, dots)
+    components = []
+    remaining = beats
+    while remaining > _EPSILON_BEATS:
+        fit = next((v for v in _TIE_VALUES if v[2] <= remaining + _EPSILON_BEATS), None)
+        if fit is None:
+            break  # shorter than any note value; within quantization error
+        components.append(
+            NoteLengthNode(denominator=fit[0], dots=fit[1], position=None)
+        )
+        remaining -= fit[2]
+    if not components:
+        return _make_duration_node(denominator, dots)
+    return DurationNode(components=components, position=None)
+
+
+def _split_lanes(notes: list[_QuantizedNote]) -> list[list[list[_QuantizedNote]]]:
+    """Group notes into chords, and chords into lanes that never overlap.
+
+    A lane plays one chord at a time, so it can be written as a sequence; a
+    chord starting while every lane still sounds opens a new lane (a voice).
+    """
+    chords: list[list[_QuantizedNote]] = []
+    for note in notes:
+        if chords and abs(note.start_beat - chords[-1][0].start_beat) < _EPSILON_BEATS:
+            chords[-1].append(note)
+        else:
+            chords.append([note])
+
+    lanes: list[list[list[_QuantizedNote]]] = []
+    lane_ends: list[float] = []
+    for chord in chords:
+        start = chord[0].start_beat
+        end = start + max(n.duration_beats for n in chord)
+        for index, lane_end in enumerate(lane_ends):
+            if lane_end <= start + _EPSILON_BEATS:
+                lanes[index].append(chord)
+                lane_ends[index] = end
+                break
+        else:
+            lanes.append([chord])
+            lane_ends.append(end)
+    return lanes
+
+
+def _lane_to_events(
+    chords: list[list[_QuantizedNote]], tempo_beats: list[tuple[float, float]]
+) -> list:
+    """Convert one lane of chords to AST events.
+
+    Tempo changes are placed at their beat, splitting rests around them. One
+    that falls inside a note waits for the note to end: a tempo cannot change
+    in the middle of an Alda note.
+    """
     events: list = []
     current_beat = 0.0
     current_octave = 4  # Default octave
     tempo_index = 0
 
-    i = 0
-    while i < len(notes):
-        note = notes[i]
-        tempo_index = _emit_due_tempos(
-            tempo_events, tempo_index, note.start_seconds, events
-        )
+    def emit_tempos_until(beat: float) -> None:
+        nonlocal tempo_index
+        while (
+            tempo_index < len(tempo_beats)
+            and tempo_beats[tempo_index][0] <= beat + _EPSILON_BEATS
+        ):
+            events.append(_make_tempo_node(tempo_beats[tempo_index][1]))
+            tempo_index += 1
 
-        # Insert rest if there's a gap
-        gap = note.start_beat - current_beat
-        if gap > 0.01:
-            rest_duration, rest_dots = beats_to_duration(gap)
-            rest_node = RestNode(
-                duration=_make_duration_node(rest_duration, rest_dots),
-                position=None,
-            )
-            events.append(rest_node)
-            current_beat = note.start_beat
+    def rest_until(beat: float) -> None:
+        nonlocal current_beat
+        emit_tempos_until(current_beat)
+        while beat - current_beat > _EPSILON_BEATS:
+            stop = beat
+            if (
+                tempo_index < len(tempo_beats)
+                and tempo_beats[tempo_index][0] < beat - _EPSILON_BEATS
+            ):
+                stop = tempo_beats[tempo_index][0]
+            if stop - current_beat > _EPSILON_BEATS:
+                events.append(RestNode(duration=_tied_duration(stop - current_beat)))
+            current_beat = stop
+            emit_tempos_until(current_beat)
 
-        # Check for simultaneous notes (chord)
-        chord_notes = [note]
-        j = i + 1
-        while j < len(notes) and abs(notes[j].start_beat - note.start_beat) < 0.01:
-            chord_notes.append(notes[j])
-            j += 1
+    for chord in chords:
+        start = chord[0].start_beat
+        rest_until(start)
+        current_beat = max(current_beat, start)
 
-        if len(chord_notes) > 1:
-            # Create chord
-            chord_elements = []
-            chord_duration = chord_notes[0].duration_beats
-            duration_val, dots = beats_to_duration(chord_duration)
-
-            # Set octave for first note of chord if needed
-            first_letter, first_octave, first_acc = midi_pitch_to_note(
-                chord_notes[0].pitch
-            )
-            if first_octave != current_octave:
-                events.append(OctaveSetNode(octave=first_octave, position=None))
-                current_octave = first_octave
-
-            for idx, cn in enumerate(chord_notes):
-                letter, octave, accidentals = midi_pitch_to_note(cn.pitch)
-                # Duration goes on first note only (Alda convention)
-                note_duration = (
-                    _make_duration_node(duration_val, dots) if idx == 0 else None
-                )
-                chord_elements.append(
-                    NoteNode(
-                        letter=letter,
-                        accidentals=accidentals,
-                        duration=note_duration,
-                        slurred=False,
-                        position=None,
-                    )
-                )
-
-            chord_node = ChordNode(
-                notes=chord_elements,
-                position=None,
-            )
-            events.append(chord_node)
-            current_beat = note.start_beat + chord_duration
-            i = j
-
-        else:
-            # Single note
+        elements: list = []
+        for note in chord:
             letter, octave, accidentals = midi_pitch_to_note(note.pitch)
-            duration_val, dots = beats_to_duration(note.duration_beats)
-
-            # Set octave if changed
             if octave != current_octave:
-                events.append(OctaveSetNode(octave=octave, position=None))
+                elements.append(OctaveSetNode(octave=octave, position=None))
                 current_octave = octave
-
-            note_node = NoteNode(
-                letter=letter,
-                accidentals=accidentals,
-                duration=_make_duration_node(duration_val, dots),
-                slurred=False,
-                position=None,
+            elements.append(
+                NoteNode(
+                    letter=letter,
+                    accidentals=accidentals,
+                    duration=_tied_duration(note.duration_beats),
+                    slurred=False,
+                    position=None,
+                )
             )
-            events.append(note_node)
-            current_beat = note.start_beat + note.duration_beats
-            i += 1
+        if len(chord) == 1:
+            events.extend(elements)
+        else:
+            # An octave change before the first note sits outside the chord.
+            while elements and isinstance(elements[0], OctaveSetNode):
+                events.append(elements.pop(0))
+            events.append(ChordNode(notes=elements, position=None))
+        # The next event follows the chord's shortest note.
+        current_beat = start + min(n.duration_beats for n in chord)
 
-    _emit_due_tempos(tempo_events, tempo_index, float("inf"), events)
+    emit_tempos_until(float("inf"))
     return events
-
-
-def _emit_due_tempos(
-    tempo_events: list[tuple[float, float]],
-    index: int,
-    target_time: float,
-    events: list,
-) -> int:
-    while index < len(tempo_events) and tempo_events[index][0] <= target_time + 1e-4:
-        events.append(_make_tempo_node(tempo_events[index][1], global_=False))
-        index += 1
-    return index

@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping, Set, Union
 
-from prompt_toolkit.completion import CompleteEvent, Completer, Completion
-from prompt_toolkit.completion.word_completer import WordCompleter
-from prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from aldakit.ext.prompt_toolkit.completion.word_completer import WordCompleter
+from aldakit.ext.prompt_toolkit.document import Document
 
 __all__ = ["NestedCompleter"]
 

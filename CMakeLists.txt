@@ -55,5 +55,11 @@ set(LIBREMIDI_NO_NETWORK ON)
 set(LIBREMIDI_NO_WINMIDI ON)
 set(LIBREMIDI_NO_WINUWP ON)
 
+# libremidi builds without ALSA if its headers are missing, which gives a
+# Linux wheel that cannot play MIDI. Fail the build instead.
+if(UNIX AND NOT APPLE)
+    find_package(ALSA REQUIRED)
+endif()
+
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libremidi)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/src)

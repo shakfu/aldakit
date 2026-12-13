@@ -6,14 +6,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.cache import memoized
-from prompt_toolkit.enums import EditingMode
+from aldakit.ext.prompt_toolkit.application.current import get_app
+from aldakit.ext.prompt_toolkit.cache import memoized
+from aldakit.ext.prompt_toolkit.enums import EditingMode
 
 from .base import Condition
 
 if TYPE_CHECKING:
-    from prompt_toolkit.layout.layout import FocusableElement
+    from aldakit.ext.prompt_toolkit.layout.layout import FocusableElement
 
 
 __all__ = [
@@ -59,10 +59,10 @@ def has_focus(value: FocusableElement) -> Condition:
     """
     Enable when this buffer has the focus.
     """
-    from prompt_toolkit.buffer import Buffer
-    from prompt_toolkit.layout import walk
-    from prompt_toolkit.layout.containers import Window, to_container
-    from prompt_toolkit.layout.controls import UIControl
+    from aldakit.ext.prompt_toolkit.buffer import Buffer
+    from aldakit.ext.prompt_toolkit.layout import walk
+    from aldakit.ext.prompt_toolkit.layout.containers import Window, to_container
+    from aldakit.ext.prompt_toolkit.layout.controls import UIControl
 
     if isinstance(value, str):
 
@@ -227,7 +227,7 @@ def vi_navigation_mode() -> bool:
     """
     Active when the set for Vi navigation key bindings are active.
     """
-    from prompt_toolkit.key_binding.vi_state import InputMode
+    from aldakit.ext.prompt_toolkit.key_binding.vi_state import InputMode
 
     app = get_app()
 
@@ -248,7 +248,7 @@ def vi_navigation_mode() -> bool:
 
 @Condition
 def vi_insert_mode() -> bool:
-    from prompt_toolkit.key_binding.vi_state import InputMode
+    from aldakit.ext.prompt_toolkit.key_binding.vi_state import InputMode
 
     app = get_app()
 
@@ -267,7 +267,7 @@ def vi_insert_mode() -> bool:
 
 @Condition
 def vi_insert_multiple_mode() -> bool:
-    from prompt_toolkit.key_binding.vi_state import InputMode
+    from aldakit.ext.prompt_toolkit.key_binding.vi_state import InputMode
 
     app = get_app()
 
@@ -286,7 +286,7 @@ def vi_insert_multiple_mode() -> bool:
 
 @Condition
 def vi_replace_mode() -> bool:
-    from prompt_toolkit.key_binding.vi_state import InputMode
+    from aldakit.ext.prompt_toolkit.key_binding.vi_state import InputMode
 
     app = get_app()
 
@@ -305,7 +305,7 @@ def vi_replace_mode() -> bool:
 
 @Condition
 def vi_replace_single_mode() -> bool:
-    from prompt_toolkit.key_binding.vi_state import InputMode
+    from aldakit.ext.prompt_toolkit.key_binding.vi_state import InputMode
 
     app = get_app()
 
@@ -404,7 +404,7 @@ def is_searching() -> bool:
 @Condition
 def control_is_searchable() -> bool:
     "When the current UIControl is searchable."
-    from prompt_toolkit.layout.controls import BufferControl
+    from aldakit.ext.prompt_toolkit.layout.controls import BufferControl
 
     control = get_app().layout.current_control
 

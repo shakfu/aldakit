@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING, TextIO, cast
 
-from prompt_toolkit.utils import (get_bell_environment_variable,
+from aldakit.ext.prompt_toolkit.utils import (get_bell_environment_variable,
                                   get_term_environment_variable,
                                   is_conemu_ansi)
 
@@ -12,7 +12,7 @@ from .color_depth import ColorDepth
 from .plain_text import PlainTextOutput
 
 if TYPE_CHECKING:
-    from prompt_toolkit.patch_stdout import StdoutProxy
+    from aldakit.ext.prompt_toolkit.patch_stdout import StdoutProxy
 
 
 __all__ = [
@@ -59,7 +59,7 @@ def create_output(
     # If the patch_stdout context manager has been used, then sys.stdout is
     # replaced by this proxy. For prompt_toolkit applications, we want to use
     # the real stdout.
-    from prompt_toolkit.patch_stdout import StdoutProxy
+    from aldakit.ext.prompt_toolkit.patch_stdout import StdoutProxy
 
     while isinstance(stdout, StdoutProxy):
         stdout = stdout.original_stdout

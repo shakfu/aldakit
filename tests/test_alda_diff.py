@@ -73,7 +73,9 @@ class TestNotes:
     def test_tolerance_widens_at_slow_tempo(self):
         # 128 ticks per beat at 52 BPM: one tick is about 9 ms
         slow = [MidiTempoChange(52, 0.0)]
-        ref = MidiSequence(notes=[note(start=1.0)], tempo_changes=slow, ticks_per_beat=128)
+        ref = MidiSequence(
+            notes=[note(start=1.0)], tempo_changes=slow, ticks_per_beat=128
+        )
         ours = MidiSequence(notes=[note(start=1.008)], tempo_changes=slow)
         assert counts(ref, ours) == {}
 
@@ -94,8 +96,12 @@ class TestEvents:
 
 class TestNoteState:
     def test_program_sent_earlier_is_the_same_state(self):
-        ref = seq(note(start=2.0, channel=1), program_changes=[MidiProgramChange(40, 2.0, 1)])
-        ours = seq(note(start=2.0, channel=3), program_changes=[MidiProgramChange(40, 0.0, 3)])
+        ref = seq(
+            note(start=2.0, channel=1), program_changes=[MidiProgramChange(40, 2.0, 1)]
+        )
+        ours = seq(
+            note(start=2.0, channel=3), program_changes=[MidiProgramChange(40, 0.0, 3)]
+        )
         assert counts(ref, ours) == {}
 
     def test_different_program_is_reported(self):

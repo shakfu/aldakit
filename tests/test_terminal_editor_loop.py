@@ -96,7 +96,9 @@ def test_alt_enter_and_ctrl_j_build_one_multiline_submission(isolated_home):
 
 def test_ctrl_c_cancels_without_recording(isolated_home):
     history = History(isolated_home / "history")
-    submitted, _, _ = drive(keys(b"piano: c", CTRL_C, b"violin: e", ENTER), history=history)
+    submitted, _, _ = drive(
+        keys(b"piano: c", CTRL_C, b"violin: e", ENTER), history=history
+    )
     assert submitted == ["violin: e"]
     assert history.entries == ["violin: e"]
 
@@ -147,7 +149,9 @@ def test_arrow_up_navigates_a_multiline_buffer_before_history(isolated_home):
     history.add("piano: c")
     # Up moves onto line one, where Home-like column tracking puts the cursor
     # at the end of "ab"; the inserted "X" therefore lands on the first line.
-    submitted, _, _ = drive(keys(b"ab", CTRL_J, b"cd", UP, b"X", ENTER), history=history)
+    submitted, _, _ = drive(
+        keys(b"ab", CTRL_J, b"cd", UP, b"X", ENTER), history=history
+    )
     assert submitted == ["abX\ncd"]
 
 
@@ -221,7 +225,9 @@ def test_terminal_mode_is_restored_when_the_loop_raises(isolated_home, monkeypat
             input_stream=FakeInput(keys(b"piano: c", ENTER)),
             output_stream=FakeOutput(),
         )
-    assert calls == ["apply", "restore"]
+    # The entry runs with the terminal's own mode (so Ctrl+C interrupts it),
+    # raw mode returns after it, and the loop restores it on the way out.
+    assert calls == ["apply", "restore", "apply", "restore"]
 
 
 def test_raw_mode_failure_falls_back_to_line_input(isolated_home, monkeypatch, capsys):
@@ -403,9 +409,7 @@ def test_page_up_stops_at_the_oldest_entry(isolated_home):
 def test_poll_status_is_printed_while_idle(isolated_home):
     """The loop stays responsive to backend status between keystrokes."""
     messages = iter(["playing 3 notes"])
-    _, output, _ = drive(
-        [b"piano: c", IDLE, ENTER], poll=lambda: next(messages, None)
-    )
+    _, output, _ = drive([b"piano: c", IDLE, ENTER], poll=lambda: next(messages, None))
     assert "playing 3 notes" in output
 
 
@@ -440,13 +444,15 @@ def test_ctrl_z_suspends_and_restores_raw_mode(isolated_home, monkeypatch):
     monkeypatch.setattr(app.os, "kill", lambda pid, sig: calls.append("stop"))
     submitted, _, _ = drive(keys(b"piano: c", b"\x1a", ENTER))
     assert submitted == ["piano: c"]
-    # Raw mode is dropped for the stop and re-entered on resume.
-    assert calls == ["apply", "restore", "stop", "apply", "restore"]
+    # Raw mode is dropped for the stop and re-entered on resume, then dropped
+    # again while the entry runs.
+    assert calls == [
+        *["apply", "restore", "stop", "apply"],
+        *["restore", "apply", "restore"],
+    ]
 
 
-def test_ctrl_z_is_ignored_where_suspension_does_not_exist(
-    isolated_home, monkeypatch
-):
+def test_ctrl_z_is_ignored_where_suspension_does_not_exist(isolated_home, monkeypatch):
     """Windows has no SIGTSTP. Ctrl+Z must be dropped, not raise."""
     import aldakit.terminal.app as app
 
@@ -638,3 +644,25 @@ def test_ctrl_t_fixes_a_transposed_typo(isolated_home):
 def test_undo_reverts_the_last_edit(isolated_home):
     submitted, _, _ = drive(keys(b"one two", CTRL_W, CTRL_UNDO, ENTER))
     assert submitted == ["one two"]
+
+
+def test_ctrl_c_during_an_entry_stops_playback_and_keeps_the_session(isolated_home):
+    """Raw mode made Ctrl+C a byte nobody read until playback ended."""
+    stopped: list[int] = []
+    submitted: list[str] = []
+
+    def play(text: str) -> None:
+        submitted.append(text)
+        if text == "long":
+            raise KeyboardInterrupt
+
+    status = run_editor(
+        play,
+        history=History(isolated_home / "history"),
+        input_stream=FakeInput(keys(b"long", ENTER, b"next", ENTER)),
+        output_stream=FakeOutput(),
+        stop_playback=lambda: stopped.append(1),
+    )
+    assert status == 0
+    assert stopped == [1]
+    assert submitted == ["long", "next"]

@@ -8,23 +8,23 @@ import time
 from abc import ABCMeta, abstractmethod
 from typing import TYPE_CHECKING, Callable, Hashable, Iterable, NamedTuple
 
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.cache import SimpleCache
-from prompt_toolkit.data_structures import Point
-from prompt_toolkit.document import Document
-from prompt_toolkit.filters import FilterOrBool, to_filter
-from prompt_toolkit.formatted_text import (AnyFormattedText,
+from aldakit.ext.prompt_toolkit.application.current import get_app
+from aldakit.ext.prompt_toolkit.buffer import Buffer
+from aldakit.ext.prompt_toolkit.cache import SimpleCache
+from aldakit.ext.prompt_toolkit.data_structures import Point
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.filters import FilterOrBool, to_filter
+from aldakit.ext.prompt_toolkit.formatted_text import (AnyFormattedText,
                                            StyleAndTextTuples,
                                            to_formatted_text)
-from prompt_toolkit.formatted_text.utils import (fragment_list_to_text,
+from aldakit.ext.prompt_toolkit.formatted_text.utils import (fragment_list_to_text,
                                                  fragment_list_width,
                                                  split_lines)
-from prompt_toolkit.lexers import Lexer, SimpleLexer
-from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
-from prompt_toolkit.search import SearchState
-from prompt_toolkit.selection import SelectionType
-from prompt_toolkit.utils import get_cwidth
+from aldakit.ext.prompt_toolkit.lexers import Lexer, SimpleLexer
+from aldakit.ext.prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from aldakit.ext.prompt_toolkit.search import SearchState
+from aldakit.ext.prompt_toolkit.selection import SelectionType
+from aldakit.ext.prompt_toolkit.utils import get_cwidth
 
 from .processors import (DisplayMultipleCursors,
                          HighlightIncrementalSearchProcessor,
@@ -32,9 +32,9 @@ from .processors import (DisplayMultipleCursors,
                          Processor, TransformationInput, merge_processors)
 
 if TYPE_CHECKING:
-    from prompt_toolkit.key_binding.key_bindings import (KeyBindingsBase,
+    from aldakit.ext.prompt_toolkit.key_binding.key_bindings import (KeyBindingsBase,
                                                          NotImplementedOrNone)
-    from prompt_toolkit.utils import Event
+    from aldakit.ext.prompt_toolkit.utils import Event
 
 
 __all__ = [

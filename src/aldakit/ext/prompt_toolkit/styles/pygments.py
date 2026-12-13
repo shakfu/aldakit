@@ -32,7 +32,7 @@ def style_from_pygments_cls(pygments_style_cls: type[PygmentsStyle]) -> Style:
 
     Example::
 
-        from prompt_toolkit.styles.from_pygments import style_from_pygments_cls
+        from aldakit.ext.prompt_toolkit.styles.from_pygments import style_from_pygments_cls
         from pygments.styles import get_style_by_name
         style = style_from_pygments_cls(get_style_by_name('monokai'))
 

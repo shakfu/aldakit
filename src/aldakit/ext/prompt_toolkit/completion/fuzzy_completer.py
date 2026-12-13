@@ -3,9 +3,9 @@ from __future__ import annotations
 import re
 from typing import Callable, Iterable, NamedTuple, Sequence
 
-from prompt_toolkit.document import Document
-from prompt_toolkit.filters import FilterOrBool, to_filter
-from prompt_toolkit.formatted_text import AnyFormattedText, StyleAndTextTuples
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.filters import FilterOrBool, to_filter
+from aldakit.ext.prompt_toolkit.formatted_text import AnyFormattedText, StyleAndTextTuples
 
 from .base import CompleteEvent, Completer, Completion
 from .word_completer import WordCompleter

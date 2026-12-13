@@ -240,3 +240,25 @@ class TestConcreteBackend:
 
         backend.concurrent_mode = False
         assert backend.concurrent_mode is False
+
+
+class TestPortOpenFailure:
+    def test_failed_open_raises(self):
+        """A failed open was ignored, and playback then sent nothing."""
+        from aldakit.midi.backends.libremidi_backend import LibremidiBackend
+
+        class Refusing:
+            def open_virtual_port(self, name):
+                return "refused"
+
+        class NoPorts:
+            def get_output_ports(self):
+                return []
+
+        backend = LibremidiBackend()
+        backend._libremidi = type(
+            "Fake", (), {"MidiOut": Refusing, "Observer": NoPorts}
+        )
+        with pytest.raises(RuntimeError, match="Could not open MIDI port"):
+            backend._ensure_port_open()
+        assert backend._midi_out is None

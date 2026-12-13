@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from typing import Callable, TypeVar, Union, cast
 
-from prompt_toolkit.document import Document
-from prompt_toolkit.enums import EditingMode
-from prompt_toolkit.key_binding.key_bindings import Binding, key_binding
-from prompt_toolkit.key_binding.key_processor import KeyPress, KeyPressEvent
-from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout.controls import BufferControl
-from prompt_toolkit.search import SearchDirection
-from prompt_toolkit.selection import PasteMode
+from aldakit.ext.prompt_toolkit.document import Document
+from aldakit.ext.prompt_toolkit.enums import EditingMode
+from aldakit.ext.prompt_toolkit.key_binding.key_bindings import Binding, key_binding
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPress, KeyPressEvent
+from aldakit.ext.prompt_toolkit.keys import Keys
+from aldakit.ext.prompt_toolkit.layout.controls import BufferControl
+from aldakit.ext.prompt_toolkit.search import SearchDirection
+from aldakit.ext.prompt_toolkit.selection import PasteMode
 
 from .completion import display_completions_like_readline, generate_completions
 
@@ -585,7 +585,7 @@ def print_last_kbd_macro(event: E) -> None:
             for k in macro:
                 print(k)
 
-    from prompt_toolkit.application.run_in_terminal import run_in_terminal
+    from aldakit.ext.prompt_toolkit.application.run_in_terminal import run_in_terminal
 
     run_in_terminal(print_macro)
 

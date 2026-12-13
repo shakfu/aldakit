@@ -9,7 +9,7 @@ import re
 from enum import Enum
 from typing import Hashable, TypeVar
 
-from prompt_toolkit.cache import SimpleCache
+from aldakit.ext.prompt_toolkit.cache import SimpleCache
 
 from .base import (ANSI_COLOR_NAMES, ANSI_COLOR_NAMES_ALIASES, DEFAULT_ATTRS,
                    Attrs, BaseStyle)

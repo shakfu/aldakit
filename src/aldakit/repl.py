@@ -2,17 +2,14 @@
 
 from pathlib import Path
 
-# Initialize vendored packages path (must be before prompt_toolkit imports)
-from . import ext  # noqa: F401
-
-from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import Completer, Completion, PathCompleter
-from prompt_toolkit.document import Document
-from prompt_toolkit.history import FileHistory
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.keys import Keys
-from prompt_toolkit.lexers import Lexer
-from prompt_toolkit.styles import Style
+from .ext.prompt_toolkit import PromptSession
+from .ext.prompt_toolkit.completion import Completer, Completion, PathCompleter
+from .ext.prompt_toolkit.document import Document
+from .ext.prompt_toolkit.history import FileHistory
+from .ext.prompt_toolkit.key_binding import KeyBindings
+from .ext.prompt_toolkit.keys import Keys
+from .ext.prompt_toolkit.lexers import Lexer
+from .ext.prompt_toolkit.styles import Style
 
 from .constants import (
     DEFAULT_TEMPO,
@@ -370,13 +367,19 @@ def run_repl(
             if not source:
                 continue
 
-            dispatch(ctx, source)
+            try:
+                dispatch(ctx, source)
+            except KeyboardInterrupt:
+                # Ctrl+C during sequential playback stops it, not the session.
+                backend.stop()
+                print()
+                continue
             if not ctx.running:
                 break
 
     except KeyboardInterrupt:
         pass
-
-    close_backend(backend, supports_concurrent)
+    finally:
+        close_backend(backend, supports_concurrent)
     print("Goodbye!")
     return 0

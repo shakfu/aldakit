@@ -422,7 +422,7 @@ class TestCompletion:
         assert set(PATH_COMMANDS) <= set(COMMAND_NAMES)
 
     def _completions(self, text):
-        from prompt_toolkit.document import Document
+        from aldakit.ext.prompt_toolkit.document import Document
 
         from aldakit.repl import AldaCompleter
 
@@ -613,3 +613,118 @@ class TestRunReplStartup:
         repl_module.run_repl(port_name="Fake", initial_file=song)
 
         assert "piano: c d e" in captured["session"].to_alda()
+
+
+class TestDispatchContainsErrors:
+    """One line must not end the session, even on an internal error."""
+
+    def test_internal_error_is_reported(self, ctx, capsys):
+        from aldakit.repl_core import dispatch
+
+        def explode(*args, **kwargs):
+            raise ZeroDivisionError("boom")
+
+        ctx.play = explode
+        dispatch(ctx, "piano: c")
+        assert "Internal error: ZeroDivisionError: boom" in capsys.readouterr().out
+
+    def test_generation_error_is_reported(self, capsys):
+        from aldakit.repl_core import build_context, dispatch
+
+        context = build_context(FakeBackend(), supports_concurrent=False)
+        dispatch(context, "piano: [c]*100000000")
+        out = capsys.readouterr().out
+        assert out.startswith("Error:")
+        assert "expands to more than" in out
+
+
+class TestBackendErrors:
+    def test_missing_port_is_backend_unavailable(self, monkeypatch):
+        from aldakit.repl_core import BackendUnavailable, open_backend
+
+        class Missing:
+            def __init__(self, **kwargs):
+                pass
+
+            def list_output_ports(self):
+                return []
+
+            def _ensure_port_open(self):
+                raise RuntimeError("Port 'NoSuch' not found")
+
+        monkeypatch.setattr("aldakit.repl_core.LibremidiBackend", Missing)
+        with pytest.raises(BackendUnavailable, match="NoSuch"):
+            open_backend(port_name="NoSuch")
+
+    def test_ctrl_c_during_playback_keeps_the_session(self, monkeypatch, capsys):
+        """Ctrl+C in sequential playback ended the prompt_toolkit REPL."""
+        from aldakit.repl import run_repl
+
+        inputs = iter(["piano: c", ":quit"])
+        stops: list[int] = []
+
+        class Session:
+            def __init__(self, *a, **k):
+                pass
+
+            def prompt(self, *a, **k):
+                return next(inputs)
+
+        class Backend(FakeBackend):
+            def play(self, sequence):
+                raise KeyboardInterrupt
+
+            def stop(self):
+                stops.append(1)
+
+            def close(self):
+                pass
+
+            def _ensure_port_open(self):
+                pass
+
+        monkeypatch.setattr("aldakit.repl.PromptSession", Session)
+        monkeypatch.setattr("aldakit.repl_core.LibremidiBackend", lambda **k: Backend())
+        assert run_repl(port_name="Fake") == 0
+        assert stops, "playback was not stopped"
+        assert "Goodbye!" in capsys.readouterr().out
+
+
+class TestDefaultTempo:
+    """`:tempo` sets the tempo typed input plays at, and :save keeps it."""
+
+    @staticmethod
+    def _context():
+        played: list = []
+
+        class Backend(FakeBackend):
+            def play(self, sequence):
+                played.append(sequence)
+                return 1
+
+        from aldakit import repl_core
+
+        context = repl_core.build_context(Backend(), supports_concurrent=True)
+        return context, played
+
+    def test_applies_to_a_part_the_entry_declares(self):
+        context, played = self._context()
+        context.default_tempo = 60
+        context.play("piano: c")
+        (note,) = played[0].notes
+        assert note.duration == pytest.approx(0.9)
+        assert note.channel == 0, "the tempo created an implicit part"
+
+    def test_saved_score_plays_at_the_tempo_heard(self, tmp_path):
+        context, played = self._context()
+        context.play("piano: c")
+        context.default_tempo = 60
+        context.play("d")
+        context.play("e")
+        target = tmp_path / "out.mid"
+        handle_command(context, f":save {target}")
+        from aldakit.midi.smf_reader import read_midi_file
+
+        durations = [n.duration for n in read_midi_file(target).notes]
+        assert durations == pytest.approx([0.45, 0.9, 0.9], abs=0.01)
+        assert context.session.to_alda().count("(tempo!") == 1

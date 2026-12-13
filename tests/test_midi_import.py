@@ -438,3 +438,146 @@ class TestRoundTrip:
         # Should produce Alda output
         alda = imported.to_alda()
         assert "c" in alda.lower() or "d" in alda.lower() or "e" in alda.lower()
+
+
+# =============================================================================
+# Hostile and unusual SMF input
+# =============================================================================
+
+
+def _smf(track: bytes, tpb: int = 480) -> bytes:
+    import struct
+
+    header = b"MThd" + struct.pack(">IHHH", 6, 1, 1, tpb)
+    return header + b"MTrk" + struct.pack(">I", len(track)) + track
+
+
+_NOTE = b"\x00\x90\x3c\x40\x83\x60\x80\x3c\x00"
+_EOT = b"\x00\xff\x2f\x00"
+
+
+class TestHostileSmf:
+    def _read(self, tmp_path, data: bytes):
+        path = tmp_path / "in.mid"
+        path.write_bytes(data)
+        return read_midi_file(path)
+
+    def test_meta_event_longer_than_255_bytes(self, tmp_path):
+        meta = b"\x00\xff\x01\x82\x2c" + b"a" * 300
+        assert len(self._read(tmp_path, _smf(meta + _NOTE + _EOT)).notes) == 1
+
+    def test_sysex_longer_than_255_bytes(self, tmp_path):
+        sysex = b"\x00\xf0\x82\x2c" + b"a" * 300
+        assert len(self._read(tmp_path, _smf(sysex + _NOTE + _EOT)).notes) == 1
+
+    def test_restruck_pitch_keeps_both_notes(self, tmp_path):
+        # on 0, on 240, off 480, off 720 at 480 tpb and 120 bpm.
+        track = (
+            b"\x00\x90\x3c\x40"
+            b"\x81\x70\x90\x3c\x41"
+            b"\x81\x70\x80\x3c\x00"
+            b"\x81\x70\x80\x3c\x00"
+        )
+        notes = self._read(tmp_path, _smf(track + _EOT)).notes
+        assert [(n.velocity, n.start_time, n.duration) for n in notes] == [
+            (64, 0.0, 0.5),
+            (65, 0.25, 0.5),
+        ]
+
+    def test_aldas_overlapping_notes_round_trip(self, tmp_path):
+        from aldakit import generate_midi, parse
+        from aldakit.midi.smf import write_midi_file
+
+        path = tmp_path / "overlap.mid"
+        sequence = generate_midi(parse("piano: (quant 200) c c"))
+        write_midi_file(sequence, path)
+        read = read_midi_file(path).notes
+        assert [(n.start_time, n.duration) for n in read] == pytest.approx(
+            [(n.start_time, n.duration) for n in sequence.notes], abs=0.002
+        )
+
+    def test_data_byte_over_127_raises_parse_error(self, tmp_path):
+        with pytest.raises(MidiParseError, match="over 127"):
+            self._read(tmp_path, _smf(b"\x00\x90\xc8\x40" + _EOT))
+
+    def test_format_2_raises_parse_error(self, tmp_path):
+        data = bytearray(_smf(_NOTE + _EOT))
+        data[9] = 2
+        with pytest.raises(MidiParseError, match="format 2"):
+            self._read(tmp_path, bytes(data))
+
+    def test_zero_tempo_raises_parse_error(self, tmp_path):
+        tempo0 = b"\x00\xff\x51\x03\x00\x00\x00"
+        with pytest.raises(MidiParseError):
+            self._read(tmp_path, _smf(tempo0 + _NOTE + _EOT))
+
+    def test_zero_time_division_raises_parse_error(self, tmp_path):
+        with pytest.raises(MidiParseError):
+            self._read(tmp_path, _smf(_NOTE + _EOT, tpb=0))
+
+    def test_many_tempo_changes_read_in_linear_time(self, tmp_path):
+        # The tempo lookup walked every earlier change: this took 71.6 s.
+        import time
+
+        step = b"\x00\xff\x51\x03\x07\xa1\x20\x01\x90\x3c\x40\x01\x80\x3c\x00"
+        data = _smf(step * 20000 + _EOT)
+        start = time.perf_counter()
+        sequence = self._read(tmp_path, data)
+        assert len(sequence.notes) == 20000
+        assert time.perf_counter() - start < 10
+
+    def test_tempo_map_places_notes_after_a_change(self, tmp_path):
+        # 120 bpm, then 60 bpm from beat 1: a note at beat 2 is at 1.5 s.
+        track = (
+            b"\x00\x90\x3c\x40\x83\x60\x80\x3c\x00"  # beat 0-1
+            b"\x00\xff\x51\x03\x0f\x42\x40"  # 60 bpm at beat 1
+            b"\x83\x60\x90\x3e\x40\x83\x60\x80\x3e\x00"  # beat 2-3
+        )
+        notes = self._read(tmp_path, _smf(track + _EOT)).notes
+        assert [round(n.start_time, 3) for n in notes] == [0.0, 1.5]
+        assert round(notes[1].duration, 3) == 1.0
+
+
+# =============================================================================
+# midi_to_ast fidelity
+# =============================================================================
+
+
+def _round_trip(notes, tempos=()):
+    from aldakit import generate_midi
+
+    sequence = MidiSequence(
+        notes=[
+            MidiNote(pitch=p, velocity=100, start_time=s, duration=d, channel=0)
+            for p, s, d in notes
+        ],
+        tempo_changes=[MidiTempoChange(bpm=b, time=t) for t, b in tempos],
+    )
+    out = generate_midi(midi_to_ast(sequence))
+    return sorted((n.pitch, round(n.start_time, 3)) for n in out.notes), out
+
+
+class TestMidiToAstFidelity:
+    def test_chord_members_keep_their_octaves(self):
+        notes, _ = _round_trip([(60, 0, 0.5), (72, 0, 0.5)])
+        assert notes == [(60, 0.0), (72, 0.0)]
+
+    def test_mid_file_tempo_change(self):
+        notes, _ = _round_trip(
+            [(60, 0, 0.5), (64, 1.0, 1.0), (65, 2.0, 0.5)], tempos=[(0, 120), (1.0, 60)]
+        )
+        assert notes == [(60, 0.0), (64, 1.0), (65, 2.0)]
+
+    def test_long_notes_are_tied_not_clamped(self):
+        notes, out = _round_trip([(60, 0, 4.0), (62, 5.0, 0.5)])
+        assert notes == [(60, 0.0), (62, 5.0)]
+        # 8 beats at 120 bpm, at the default 90% quantization.
+        assert round(out.notes[0].duration, 3) == 3.6
+
+    def test_overlapping_notes_keep_their_starts(self):
+        notes, _ = _round_trip([(48, 0, 2.0), (60, 0.5, 0.5), (62, 1.0, 0.5)])
+        assert notes == [(48, 0.0), (60, 0.5), (62, 1.0)]
+
+    def test_lowest_octave(self):
+        notes, _ = _round_trip([(5, 0, 0.5)])
+        assert notes == [(5, 0.0)]

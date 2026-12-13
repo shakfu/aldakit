@@ -238,7 +238,9 @@ def _find_conflicts(runs: list[Run]) -> list[tuple[int, int, int]]:
     for channel, channel_runs in sorted(by_channel.items()):
         ordered = sorted(channel_runs, key=lambda r: (r.start, r.owner))
         for index, run in enumerate(ordered):
-            for other in ordered[index + 1 :]:
+            # Index, not a slice: copying the tail per run was O(n^2).
+            for other_index in range(index + 1, len(ordered)):
+                other = ordered[other_index]
                 if other.start >= run.end - EPSILON:
                     break
                 # Two runs of one part never overlap: they were merged when

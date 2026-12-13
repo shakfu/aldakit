@@ -2,22 +2,22 @@ from __future__ import annotations
 
 from typing import Generic, Sequence, TypeVar
 
-from prompt_toolkit.application import Application
-from prompt_toolkit.filters import (Condition, FilterOrBool, is_done,
+from aldakit.ext.prompt_toolkit.application import Application
+from aldakit.ext.prompt_toolkit.filters import (Condition, FilterOrBool, is_done,
                                     renderer_height_is_known, to_filter)
-from prompt_toolkit.formatted_text import AnyFormattedText
-from prompt_toolkit.key_binding.key_bindings import (DynamicKeyBindings,
+from aldakit.ext.prompt_toolkit.formatted_text import AnyFormattedText
+from aldakit.ext.prompt_toolkit.key_binding.key_bindings import (DynamicKeyBindings,
                                                      KeyBindings,
                                                      KeyBindingsBase,
                                                      merge_key_bindings)
-from prompt_toolkit.key_binding.key_processor import KeyPressEvent
-from prompt_toolkit.layout import (AnyContainer, ConditionalContainer, HSplit,
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPressEvent
+from aldakit.ext.prompt_toolkit.layout import (AnyContainer, ConditionalContainer, HSplit,
                                    Layout, Window)
-from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit.layout.dimension import Dimension
-from prompt_toolkit.styles import BaseStyle, Style
-from prompt_toolkit.utils import suspend_to_background_supported
-from prompt_toolkit.widgets import Box, Frame, Label, RadioList
+from aldakit.ext.prompt_toolkit.layout.controls import FormattedTextControl
+from aldakit.ext.prompt_toolkit.layout.dimension import Dimension
+from aldakit.ext.prompt_toolkit.styles import BaseStyle, Style
+from aldakit.ext.prompt_toolkit.utils import suspend_to_background_supported
+from aldakit.ext.prompt_toolkit.widgets import Box, Frame, Label, RadioList
 
 __all__ = [
     "ChoiceInput",

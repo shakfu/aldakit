@@ -357,3 +357,83 @@ class TestTsfBackendNoSoundFont:
             score = Score("piano: c")
             with pytest.raises(FileNotFoundError):
                 score.play(backend="audio")
+
+
+class TestRenderScaling:
+    """Synthesis cost per sample must not grow with the schedule's size."""
+
+    SOUNDFONT = (
+        Path(__file__).parent.parent
+        / "thirdparty/TinySoundFont/examples/florestan-subset.sf2"
+    )
+
+    def _seconds_per_audio_second(self, notes: int) -> float:
+        player = _tsf.TsfPlayer()
+        assert player.load_soundfont(str(self.SOUNDFONT))
+        for i in range(notes):
+            player.schedule_note(0, 60 + i % 12, 0.8, i * 0.1, 0.09)
+        start = time.perf_counter()
+        player.render_pcm16(0.5)
+        return (time.perf_counter() - start) / player.duration()
+
+    def test_ten_thousand_notes_render_faster_than_real_time(self):
+        # Scanning every event per sample took 2.08 s per audio second here.
+        assert self._seconds_per_audio_second(10000) < 0.5
+
+    def test_replay_silences_previous_sequence(self):
+        backend = TsfBackend(soundfont=self.SOUNDFONT)
+        calls = []
+        real = backend._player
+
+        class Spy:
+            def __getattr__(self, name):
+                attr = getattr(real, name)
+                if name in ("stop", "clear_schedule", "play"):
+
+                    def wrapped(*a, **k):
+                        calls.append(name)
+                        return True if name == "play" else attr(*a, **k)
+
+                    return wrapped
+                return attr
+
+        backend._player = Spy()
+        backend.play(MidiSequence(notes=[MidiNote(60, 100, 0.0, 0.5, 0)]))
+        assert calls[:2] == ["stop", "clear_schedule"]
+
+
+class TestPlayerInputValidation:
+    """Out-of-range values reached TinySoundFont unchecked."""
+
+    @pytest.mark.parametrize(
+        "call, args",
+        [
+            ("schedule_control", (-1, 7, 100, 0.0)),
+            ("schedule_control", (16, 7, 100, 0.0)),
+            ("schedule_control", (0, 128, 100, 0.0)),
+            ("schedule_program", (0, 200, 0.0)),
+            ("schedule_note", (0, 128, 0.5, 0.0, 1.0)),
+            ("schedule_note", (0, 60, 0.5, float("inf"), 1.0)),
+            ("schedule_note", (0, 60, 0.5, 0.0, float("nan"))),
+            ("schedule_note", (0, 60, 0.5, -1.0, 1.0)),
+        ],
+    )
+    def test_rejects_out_of_range(self, call, args):
+        player = _tsf.TsfPlayer()
+        with pytest.raises(ValueError):
+            getattr(player, call)(*args)
+
+    def test_play_failure_is_raised(self):
+        backend = TsfBackend(soundfont=TestRenderScaling.SOUNDFONT)
+
+        class NoDevice:
+            def __getattr__(self, name):
+                return getattr(backend_player, name)
+
+            def play(self):
+                return False
+
+        backend_player = backend._player
+        backend._player = NoDevice()
+        with pytest.raises(RuntimeError, match="audio output device"):
+            backend.play(MidiSequence(notes=[MidiNote(60, 100, 0.0, 0.5, 0)]))

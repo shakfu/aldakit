@@ -266,7 +266,9 @@ class TestTempo:
         actual_durations = sorted(n.duration for n in seq.notes)
         expected_durations = sorted(n.duration for n in expected.notes)
 
-        assert actual_durations == pytest.approx(expected_durations, abs=DURATION_TOLERANCE)
+        assert actual_durations == pytest.approx(
+            expected_durations, abs=DURATION_TOLERANCE
+        )
 
 
 class TestVolume:

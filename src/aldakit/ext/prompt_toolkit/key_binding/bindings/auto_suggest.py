@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import re
 
-from prompt_toolkit.application.current import get_app
-from prompt_toolkit.filters import Condition, emacs_mode
-from prompt_toolkit.key_binding.key_bindings import KeyBindings
-from prompt_toolkit.key_binding.key_processor import KeyPressEvent
+from aldakit.ext.prompt_toolkit.application.current import get_app
+from aldakit.ext.prompt_toolkit.filters import Condition, emacs_mode
+from aldakit.ext.prompt_toolkit.key_binding.key_bindings import KeyBindings
+from aldakit.ext.prompt_toolkit.key_binding.key_processor import KeyPressEvent
 
 __all__ = [
     "load_auto_suggest_bindings",

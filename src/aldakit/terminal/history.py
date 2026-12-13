@@ -24,13 +24,21 @@ class History:
         self.path = Path(path).expanduser()
         self.limit = max(1, limit)
         self.entries: list[str] = []
+        # Entries added in memory and not yet written to the file.
+        self._unwritten: list[str] = []
 
     def load(self) -> None:
         """Load history oldest-first, ignoring malformed records."""
+        entries = self._read_file()
+        if entries is not None:  # an unreadable file leaves memory as it is
+            self.entries = entries[-self.limit :]
+
+    def _read_file(self) -> list[str] | None:
+        """Every entry in the file, oldest first; None if it cannot be read."""
         try:
             raw = self.path.read_bytes()
         except OSError:
-            return
+            return None
 
         entries: list[str] = []
         lines: list[str] = []
@@ -53,7 +61,7 @@ class History:
             lines.clear()
         close_record()
 
-        self.entries = [entry for entry in entries if entry][-self.limit:]
+        return [entry for entry in entries if entry]
 
     def add(self, text: str) -> bool:
         """Record an entry in memory, deduplicating adjacent repeats.
@@ -67,7 +75,8 @@ class History:
         if self.entries and self.entries[-1] == text:
             return False
         self.entries.append(text)
-        self.entries = self.entries[-self.limit:]
+        self.entries = self.entries[-self.limit :]
+        self._unwritten.append(text)
         return True
 
     def append(self, text: str) -> bool:
@@ -89,39 +98,49 @@ class History:
             # newline="\n" rather than the platform default: the format is
             # shared with prompt_toolkit, which writes the file in binary and
             # so always separates records with a bare LF.
-            with os.fdopen(
-                descriptor, "a", encoding="utf-8", newline="\n"
-            ) as output:
+            with os.fdopen(descriptor, "a", encoding="utf-8", newline="\n") as output:
                 output.write(record)
         except OSError:
             # A history file that cannot be written must not end the session.
             return True
+        self._unwritten.pop()
         return True
 
     def save(self) -> None:
-        """Atomically rewrite the file, trimming it to the entry limit.
+        """Write unwritten entries and trim the file to the entry limit.
 
-        Entries reach the file through :meth:`append` as they are made; this
-        exists to enforce ``limit`` and to persist entries added in memory.
+        The entries come from the file as it is now, not from memory: other
+        sessions append to the same file, and rewriting it from memory lost
+        theirs. Nothing is rewritten when nothing needs to change. Errors
+        are ignored, as in :meth:`append`: this runs in ``finally`` blocks,
+        where raising would replace the exception being handled.
         """
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, name = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=self.path.parent)
+        entries = (self._read_file() or []) + self._unwritten
+        if not self._unwritten and len(entries) <= self.limit:
+            return
+        # Replace the file a symlink points to, not the symlink.
+        target = self.path.resolve()
         try:
-            with os.fdopen(
-                descriptor, "w", encoding="utf-8", newline="\n"
-            ) as output:
-                for entry in self.entries[-self.limit:]:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, name = tempfile.mkstemp(
+                prefix=f".{target.name}.", dir=target.parent
+            )
+        except OSError:
+            return
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as output:
+                for entry in entries[-self.limit :]:
                     output.write(_format_record(entry))
                 output.flush()
                 os.fsync(output.fileno())
             os.chmod(name, _HISTORY_FILE_MODE)
-            os.replace(name, self.path)
-        except Exception:
+            os.replace(name, target)
+            self._unwritten.clear()
+        except OSError:
             try:
                 os.unlink(name)
             except OSError:
                 pass
-            raise
 
     def __len__(self) -> int:
         return len(self.entries)

@@ -34,7 +34,7 @@ jobs:
         # The ends of the supported range on every platform: an OS-specific
         # problem (ALSA, CoreMIDI, WinMM, the MSVC runtime) rarely depends on
         # the Python version. 3.12 is the abi3 floor the wheel is built
-        # against; 3.14 is the newest interpreter it must load in.
+        # against; 3.15 is the newest interpreter it must load in.
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.12", "3.15"]
         include:
@@ -293,8 +293,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ steps.version.outputs.tag }}"
-          git tag -f "$tag"
-          git push -f origin "$tag"
+          # Never move an existing tag: it may already name a release.
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::Tag $tag already exists; bump the version first."
+            exit 1
+          fi
+          git tag "$tag"
+          git push origin "$tag"
           gh release create "$tag" dist/* \
             --title "aldakit $tag" \
             --prerelease \

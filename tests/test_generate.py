@@ -735,3 +735,48 @@ class TestIntegration:
         assert len(sparse.elements) == 8
         alda = sparse.to_alda()
         assert len(alda) > 0
+
+
+class TestWalkStatistics:
+    """drunk_walk floored its steps, so it drifted down, and bias did nothing."""
+
+    @staticmethod
+    def _mean_step(bias: float, max_step: int = 3) -> float:
+        total = 0
+        for seed in range(200):
+            walk = drunk_walk(
+                "c",
+                50,
+                max_step=max_step,
+                bias=bias,
+                min_pitch=0,
+                max_pitch=127,
+                seed=seed,
+            )
+            pitches = [n.midi_pitch for n in walk.elements]
+            total += pitches[-1] - pitches[0]
+        return total / (200 * 49)
+
+    def test_unbiased_walk_does_not_drift(self):
+        assert abs(self._mean_step(0.0)) < 0.1
+
+    def test_positive_bias_moves_up(self):
+        assert self._mean_step(0.3) > 0.2
+
+    def test_negative_bias_moves_down(self):
+        assert self._mean_step(-0.3) < -0.2
+
+    def test_single_pitch_range(self):
+        walk = drunk_walk("c", 8, min_pitch=60, max_pitch=60, seed=1)
+        assert {n.midi_pitch for n in walk.elements[1:]} == {60}
+
+    def test_inverted_range_is_an_error(self):
+        with pytest.raises(ValueError):
+            drunk_walk("c", 8, min_pitch=70, max_pitch=60)
+
+
+def test_rest_probability_keeps_dots():
+    from aldakit.compose import note, seq
+
+    result = rest_probability(seq(note("c", duration=4, dots=1)), 1.0, seed=0)
+    assert result.elements[0].dots == 1

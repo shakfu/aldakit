@@ -1200,3 +1200,31 @@ class TestTranscribeCommand:
 
         err = capsys.readouterr().err
         assert "Error" in err
+
+
+class TestFileErrors:
+    """Bad input and output paths print an error instead of a traceback."""
+
+    def test_directory_input(self, tmp_path, capsys):
+        with pytest.raises(SystemExit, match="1"):
+            main(["play", str(tmp_path), "--parse-only"])
+        assert "Cannot read" in capsys.readouterr().err
+
+    def test_binary_input(self, tmp_path, capsys):
+        path = tmp_path / "song.mid"
+        path.write_bytes(b"MThd\x00\x00\x00\x06\xff\xfe")
+        with pytest.raises(SystemExit, match="1"):
+            main(["play", str(path), "--parse-only"])
+        assert "not UTF-8" in capsys.readouterr().err
+
+    def test_output_into_missing_directory(self, tmp_path, capsys):
+        out = tmp_path / "missing" / "out.mid"
+        assert main(["eval", "piano: c", "-o", str(out)]) == 1
+        assert "Error:" in capsys.readouterr().err
+
+    def test_saved_status_goes_to_stderr(self, tmp_path, capsys):
+        out = tmp_path / "out.mid"
+        assert main(["eval", "piano: c", "-o", str(out)]) == 0
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "Saved to" in captured.err

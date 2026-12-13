@@ -161,13 +161,13 @@ class ElementsContent(ScoreContent):
         return RootNode(children=children, position=None)
 
     def to_alda(self) -> str:
-        from .compose.base import OctaveContext
+        from .compose.base import OctaveContext, join_alda_parts
 
         ctx = OctaveContext()
         parts: list[str] = []
         for element in self.element_list:
             parts.extend(element.to_alda_parts(ctx))
-        return " ".join(parts)
+        return join_alda_parts(parts)
 
     def describe(self) -> str:
         return f"Score.from_elements(<{len(self.element_list)} elements>)"

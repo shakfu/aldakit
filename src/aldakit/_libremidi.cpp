@@ -8,8 +8,54 @@
 
 #include <deque>
 #include <mutex>
+#include <optional>
+#include <string>
+
+#if defined(__APPLE__)
+#include <CoreMIDI/CoreMIDI.h>
+#endif
 
 namespace nb = nanobind;
+
+#if defined(__APPLE__)
+// CoreMIDI refuses new clients after about 1600 create/dispose cycles in one
+// process, so every port shares one client. The system disposes it at exit.
+static std::optional<MIDIClientRef> shared_coremidi_client()
+{
+    static const std::optional<MIDIClientRef> client
+        = []() -> std::optional<MIDIClientRef> {
+        MIDIClientRef ref = 0;
+        if (MIDIClientCreate(CFSTR("aldakit"), nullptr, nullptr, &ref) != noErr)
+            return std::nullopt; // Each port then makes its own, as before.
+        return ref;
+    }();
+    return client;
+}
+
+static libremidi::output_api_configuration output_api()
+{
+    libremidi::coremidi_output_configuration conf;
+    conf.context = shared_coremidi_client();
+    return conf;
+}
+
+static libremidi::input_api_configuration input_api()
+{
+    libremidi::coremidi_input_configuration conf;
+    conf.context = shared_coremidi_client();
+    return conf;
+}
+#else
+static libremidi::output_api_configuration output_api()
+{
+    return libremidi::midi1::default_api();
+}
+
+static libremidi::input_api_configuration input_api()
+{
+    return libremidi::midi1::default_api();
+}
+#endif
 
 // Thread-safe message queue for MIDI input
 struct MidiMessage {
@@ -26,7 +72,7 @@ struct MidiInWrapper {
         python_callback;
 
     MidiInWrapper()
-        : impl { create_config(), libremidi::midi1::default_api() }
+        : impl { create_config(), input_api() }
     {
     }
 
@@ -84,6 +130,12 @@ struct MidiInWrapper {
     int64_t absolute_timestamp() { return impl.absolute_timestamp(); }
 };
 
+static std::string error_text(const stdx::error& e)
+{
+    const auto message = e.message();
+    return std::string(message.data(), message.size());
+}
+
 NB_MODULE(_libremidi, m)
 {
     // Expose available_apis for debugging
@@ -101,8 +153,9 @@ NB_MODULE(_libremidi, m)
     // Error type returned by libremidi functions
     nb::class_<stdx::error>(m, "Error")
         .def("__bool__", [](stdx::error e) { return e != stdx::error {}; })
-        .def("__str__", [](stdx::error e) { return e.message().data(); })
-        .def("__repr__", [](stdx::error e) { return e.message().data(); });
+        // message() can own its text, so copy it before the temporary dies.
+        .def("__str__", [](stdx::error e) { return error_text(e); })
+        .def("__repr__", [](stdx::error e) { return error_text(e); });
 
     // MIDI message type for input
     nb::class_<MidiMessage>(m, "MidiMessage")
@@ -174,8 +227,7 @@ NB_MODULE(_libremidi, m)
         .def("__init__",
              [](libremidi::midi_out* self) {
                  new (self)
-                     libremidi::midi_out { {},
-                                           libremidi::midi1::default_api() };
+                     libremidi::midi_out { {}, output_api() };
              })
         .def("open_port",
              [](libremidi::midi_out& self, const libremidi::output_port& p) {

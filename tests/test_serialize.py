@@ -243,6 +243,73 @@ class TestTiesAcrossBarlines:
 
     def test_the_barline_is_written_back(self):
         written = write_alda(parse("piano: c4 | ~2"))
-        assert "~|" in written, (
-            f"the barline the tie crossed was dropped: {written!r}"
+        assert "~|" in written, f"the barline the tie crossed was dropped: {written!r}"
+
+
+class TestNegativeOctaves:
+    """``o-1`` scans as a name, so negative octaves use ``(octave n)``."""
+
+    def test_writer_round_trips_negative_octave(self):
+        from aldakit.ast_nodes import OctaveSetNode
+
+        ast = parse("piano: c")
+        ast.children[0].events.events.insert(0, OctaveSetNode(octave=-1))
+        text = write_alda(ast)
+        assert "(octave -1)" in text
+        assert [n.pitch for n in generate_midi(parse(text)).notes] == [0]
+
+    def test_compose_round_trips_negative_octave(self):
+        from aldakit import Score
+        from aldakit.compose import chord, note, part
+
+        score = Score.from_elements(
+            part("piano"),
+            note("c", octave=-1),
+            chord(note("c", octave=-1), note("e", octave=0)),
         )
+        direct = [n.pitch for n in score.midi.notes]
+        reparsed = [n.pitch for n in Score(score.to_alda()).midi.notes]
+        assert direct == reparsed == [0, 0, 16]
+
+
+class TestComposeTextMatchesComposeMidi:
+    """Compose to_alda() must play as the compose objects do."""
+
+    @staticmethod
+    def same(*elements):
+        from aldakit import Score
+        from aldakit.compose import part
+
+        score = Score.from_elements(part("piano"), *elements)
+
+        def notes(s):
+            return [
+                (n.pitch, round(n.start_time, 4), round(n.duration, 4))
+                for n in s.midi.notes
+            ]
+
+        return notes(score) == notes(Score(score.to_alda())), score.to_alda()
+
+    def test_fractional_milliseconds(self):
+        from aldakit.compose import note
+
+        assert self.same(note("c", ms=500.7), note("d"))[0]
+
+    def test_small_seconds_have_no_exponent(self):
+        from aldakit.compose import note
+
+        ok, text = self.same(note("c", seconds=1e-5), note("d"))
+        assert ok and "e-" not in text
+
+    def test_dotted_chord_member(self):
+        from aldakit.compose import chord, note
+
+        assert self.same(chord(note("c"), note("e", dots=1)))[0]
+
+    def test_variable_definition_ends_its_line(self):
+        from aldakit.compose import note, var, var_ref
+
+        ok, text = self.same(
+            var("riff", note("c"), note("d")), var_ref("riff"), note("e")
+        )
+        assert ok and "riff = c d\n" in text

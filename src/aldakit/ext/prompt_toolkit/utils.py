@@ -8,7 +8,7 @@ from collections import deque
 from typing import (Callable, ContextManager, Dict, Generator, Generic,
                     TypeVar, Union)
 
-from wcwidth import wcwidth
+from aldakit.ext.wcwidth import wcwidth
 
 __all__ = [
     "Event",
@@ -189,7 +189,7 @@ def is_windows_vt100_supported() -> bool:
     """
     if sys.platform == "win32":
         # Import needs to be inline. Windows libraries are not always available.
-        from prompt_toolkit.output.windows10 import is_win_vt100_enabled
+        from aldakit.ext.prompt_toolkit.output.windows10 import is_win_vt100_enabled
 
         return is_win_vt100_enabled()
 

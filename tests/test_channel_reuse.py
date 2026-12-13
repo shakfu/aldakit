@@ -511,7 +511,9 @@ class TestHelpers:
         controls = [
             MidiControlChange(control=MIDI_CC_PAN, value=10, time=0.0, channel=16),
             MidiControlChange(control=MIDI_CC_PAN, value=90, time=5.0, channel=16),
-            MidiControlChange(control=MIDI_CC_EXPRESSION, value=50, time=5.0, channel=16),
+            MidiControlChange(
+                control=MIDI_CC_EXPRESSION, value=50, time=5.0, channel=16
+            ),
         ]
         assert _controls_at(controls, 1.0) == {MIDI_CC_PAN: 10}
         assert _controls_at(controls, 5.0) == {MIDI_CC_PAN: 90, MIDI_CC_EXPRESSION: 50}

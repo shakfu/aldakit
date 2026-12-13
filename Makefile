@@ -4,7 +4,7 @@ d2 $(1) docs/assets/$(basename $(notdir $(1))).$(2)
 endef
 
 
-.PHONY: all sync resync build test clean format lint fix typecheck check  \
+.PHONY: all sync resync build test clean format lint fix typecheck check stubs \
 		reset publish publish-test assets qa wheel release abi3audit wheel-test \
 		coverage docs docs-serve docs-deploy \
 		golden golden-audio soundfont test-audio instruments generated alda-diff shared-suite
@@ -13,6 +13,14 @@ all: sync
 
 sync:
 	@uv sync --reinstall-package aldakit
+
+# Type stubs for the compiled extensions, from the built modules. Run after
+# changing a binding; tests/test_stubs.py fails until the stubs match.
+stubs:
+	@for module in _libremidi _tsf; do \
+		uv run python thirdparty/nanobind/src/stubgen.py -q \
+			-m aldakit.$$module -o src/aldakit/$$module.pyi || exit 1; \
+	done
 
 resync: reset sync
 
@@ -37,7 +45,7 @@ abi3audit:
 
 # Import the abi3 wheel on each supported interpreter, as CI does.
 wheel-test:
-	@for v in 3.12 3.13 3.14; do \
+	@for v in 3.12 3.13 3.14 3.15; do \
 		echo "python $$v"; \
 		uv run --isolated --no-project --python $$v \
 			--with $$(ls $(ABI3_WHEEL)) \
@@ -102,12 +110,12 @@ fix:
 # CI type-checks on Linux, macOS and Windows, and the stdlib stubs differ
 # between them: termios exists only on POSIX, msvcrt only on Windows. Each
 # platform is checked here so a platform-specific error is caught locally
-# rather than on the Windows runner.
+# rather than on the Windows runner. The uvx run checks with the latest ty.
 typecheck:
 	@for platform in linux darwin win32; do \
 		echo "ty check --python-platform $$platform"; \
 		uv run ty check --python-platform $$platform src/aldakit/ || exit 1; \
-	done
+	done && uvx ty check src/
 
 # What CI checks, in the order CI checks it. A target named for quality
 # assurance that never ran the tests was the wrong shape.
@@ -140,6 +148,8 @@ assets:
 clean:
 	@find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
+	@# Per-version builds sort before .abi3.so and shadow it under PYTHONPATH=src.
+	@rm -f src/aldakit/*.cpython-*.so src/aldakit/*.cpython-*.pyd
 
 reset: clean
 	@rm -rf build dist .venv

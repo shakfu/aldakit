@@ -9,7 +9,7 @@ from ctypes import windll
 from ctypes.wintypes import HANDLE
 from typing import Callable, ContextManager, Iterator
 
-from prompt_toolkit.eventloop.win32 import create_win32_event
+from aldakit.ext.prompt_toolkit.eventloop.win32 import create_win32_event
 
 from ..key_binding import KeyPress
 from ..utils import DummyContext

@@ -9,6 +9,8 @@ apart.
 
 from __future__ import annotations
 
+from ..serialize import _format_number
+
 from ..ast_nodes import (
     DurationNode,
     NoteLengthMsNode,
@@ -81,10 +83,11 @@ def format_duration(
     duration. It mirrors :func:`build_duration_node` exactly, including the
     quarter-note assumption for dots without a denominator.
     """
+    # As serialize writes them: int() truncated 500.7ms to 500ms.
     if ms is not None:
-        return f"{int(ms)}ms"
+        return f"{_format_number(ms)}ms"
     if seconds is not None:
-        return f"{seconds}s"
+        return f"{_format_number(seconds)}s"
     if duration is not None:
         return f"{duration}{'.' * dots}"
     if dots > 0:

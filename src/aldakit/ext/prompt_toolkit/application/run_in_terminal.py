@@ -8,7 +8,7 @@ from asyncio import Future, ensure_future
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator, Awaitable, Callable, TypeVar
 
-from prompt_toolkit.eventloop import run_in_executor_with_context
+from aldakit.ext.prompt_toolkit.eventloop import run_in_executor_with_context
 
 from .current import get_app_or_none
 

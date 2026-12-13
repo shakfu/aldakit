@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..serialize import format_octave
 from .base import ComposeElement, OctaveContext
 
 if TYPE_CHECKING:
@@ -109,7 +110,7 @@ class OctaveSet(ComposeElement):
         return OctaveSetNode(octave=self.value, position=None)
 
     def to_alda(self) -> str:
-        return f"o{self.value}"
+        return format_octave(self.value)
 
     def to_events(self, ctx: OctaveContext) -> list[ASTNode]:
         ctx.reset(self.value)
