@@ -14,11 +14,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **An abi3 build fails if CMake cannot find the limited API.** It was optional. When it was missing, nanobind fell back to a per-version extension, and scikit-build-core still tagged the wheel abi3. CI also fails on any wheel not tagged `cp312-abi3`. cibuildwheel runs `abi3audit --strict` and tests the cp312 wheel on 3.13, 3.14 and 3.15.
 
+- **`make typecheck` also runs the latest ty via `uvx`.** The locked ty is kept for the three-platform checks. ty 1.x reports errors 0.0.8 misses, and ignores mypy-style `# type: ignore[code]`. A new ty release can fail the target with no code change.
+
+- **`LispListNode` subclasses `LispNode`.** A nested Lisp list is a Lisp element, so `isinstance(node, LispNode)` now matches it.
+
 ### Added
 
 - **Python 3.15 support.** The cp312 abi3 wheel is tested on 3.15 by cibuildwheel, `make wheel-test` and the CI test matrix. The full test suite passes on 3.15.3 against the wheel. Free-threaded builds (`cp315t`) cannot load abi3 wheels, so they are not supported.
 
 - **`make abi3audit` and `make wheel-test`** check the current version's abi3 wheel in `dist/`. The first audits it for non-stable-ABI symbols. The second imports it on 3.12 through 3.15. `make release` runs both.
+
+- **Type stubs for the `_libremidi` and `_tsf` extensions.** ty saw them as untyped and the imports needed `# type: ignore`. `make stubs` regenerates them with nanobind's `stubgen`; `tests/test_stubs.py` fails if they drift from the built extensions.
 
 - **Wheels carry the licences of bundled code.** The compiled libremidi, TinySoundFont, miniaudio and nanobind, and the vendored prompt_toolkit and wcwidth, were shipped without their notices, which their BSD and MIT licences require. `license` is now an SPDX expression covering them.
 
@@ -64,6 +70,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A Linux build without ALSA fails.** libremidi treats ALSA as optional, and the cibuildwheel install step ended in `|| true`. A failed header install would have built a Linux wheel with no MIDI output.
 
 - **Failures to open a MIDI port are raised.** libremidi's error was discarded, so playback reported success and sent nothing. `aldakit repl --port NoSuch` now prints an error instead of a traceback. Opening a port's error text also no longer reads freed memory.
+
+- **`aldakit.midi.backends.HAS_TSF` is `False` when the audio extension is missing.** It was always `True`. `tsf_backend` catches the failed `_tsf` import itself, so the fallback in `backends/__init__.py` never ran.
 
 - **The audio player validates input and stops its device.**
   - Out-of-range channels, keys, programs and controllers, and non-finite times, raise `ValueError`. A negative channel indexed before TinySoundFont's channel array.
