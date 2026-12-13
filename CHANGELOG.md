@@ -134,6 +134,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **`make clean` removes per-version extension builds from `src/aldakit`.** They sort before `.abi3.so`, so under `PYTHONPATH=src` a stale build loaded.
 
+- **Windows builds with MSVC 19.52.** It reports `T` undeclared in libremidi's `system_error2.hpp`, so the Windows CI jobs failed to compile. The vendored header carries upstream's fix, [celtera/libremidi@1f62921](https://github.com/celtera/libremidi/commit/1f62921); a full libremidi upgrade was left for a later release.
+
 - **`make release` builds macOS wheels for macOS 11.** It did not set `MACOSX_DEPLOYMENT_TARGET`, so a local wheel took the build host's version. Built on macOS 26, it was tagged `macosx_26_0` and refused by pip on any earlier macOS. CI already set the variable.
 
 ## [0.5.0]
